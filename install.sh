@@ -4,7 +4,8 @@
 
 set -e
 
-REPO="https://github.com/doutrinaKernel/LeaksPasserit.git"
+REPO="https://github.com/doutrinaKernel/doutrinaSS.git"
+BRANCH="claude/win32-executable-rcp40t"
 DIR="$HOME/.leaks"
 BIN="$PREFIX/bin/LeaksBypass"
 
@@ -24,10 +25,9 @@ rm -rf "$DIR"
 
 # Recebe token como argumento opcional
 if [ -n "$1" ]; then
-    TOKEN_URL="https://${1}@github.com/doutrinaKernel/LeaksPasserit.git"
-    git clone "$TOKEN_URL" "$DIR"
+    git clone --depth 1 --branch "$BRANCH" "https://${1}@github.com/doutrinaKernel/doutrinaSS.git" "$DIR"
 else
-    git clone "$REPO" "$DIR"
+    git clone --depth 1 --branch "$BRANCH" "$REPO" "$DIR"
 fi
 
 cd "$DIR"
