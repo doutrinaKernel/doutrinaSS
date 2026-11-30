@@ -1,5 +1,5 @@
 /*
- * LEAKS BYPASS v4.1.0 — Android/Termux Edition
+ * LEAKS BYPASS v4.2.0 — Android/Termux Edition
  * Passador de Replay Anti-Forense para Free Fire
  *
  * Target: aarch64-linux / Termux on Android
@@ -141,9 +141,14 @@ static void ultra_batch(const std::string& dev, const std::vector<std::string>& 
     for (const auto& c : cmds) adb_shell(dev, c, 15);
 }
 
+// ─── STDOUT MUTEX (monitor thread vs main thread) ───────────────────────────
+static std::mutex g_print_mtx;
+
 // ─── TUI HELPERS ────────────────────────────────────────────────────────────
 static void clear_screen() {
-    system("clear");
+    /* ANSI clear sem subprocess — evita flickering causado por system("clear") */
+    printf("\033[H\033[2J\033[3J");
+    fflush(stdout);
 }
 
 static void print_header() {
@@ -212,22 +217,31 @@ static std::map<std::string, BypassLoginState> g_bypass_map;
 static std::mutex g_bypass_mtx;
 
 static std::string get_android_id(const std::string& dev) {
-    std::string r = trim(adb_shell(dev, "settings get secure android_id", 10));
-    if (r == "null" || r.empty()) {
-        r = trim(adb_shell(dev,
-            "content query --uri content://settings/secure/android_id "
-            "--projection value 2>/dev/null | grep -oE 'value=[a-f0-9]+' | cut -d= -f2", 10));
-    }
-    return r;
+    /* Tentativa 1: settings get (funciona na maioria dos ROMs) */
+    std::string r = trim(adb_shell(dev, "settings get secure android_id 2>/dev/null", 10));
+    if (!r.empty() && r != "null" && r.size() >= 8) return r;
+
+    /* Tentativa 2: content provider (Android 12+) */
+    r = trim(adb_shell(dev,
+        "content query --uri content://settings/secure --where \"name='android_id'\" "
+        "--projection value 2>/dev/null | grep -oE 'value=[a-f0-9A-F]+' | cut -d= -f2", 10));
+    if (!r.empty() && r != "null" && r.size() >= 8) return r;
+
+    /* Tentativa 3: sqlite direto */
+    r = trim(adb_shell(dev,
+        "sqlite3 /data/data/com.android.providers.settings/databases/settings.db "
+        "\"SELECT value FROM secure WHERE name='android_id'\" 2>/dev/null", 10));
+    return (r == "null" ? "" : r);
 }
 
 static bool set_android_id(const std::string& dev, const std::string& new_id) {
-    if (new_id.empty() || new_id == "null") return false;
+    if (new_id.empty() || new_id == "null" || new_id.size() < 8) return false;
 
     /* ADB shell (uid=2000) tem WRITE_SECURE_SETTINGS na maioria dos ROMs stock */
-    adb_shell(dev, "settings put secure android_id " + new_id, 10);
-    sleep_ms(600);
-    return (trim(get_android_id(dev)) == new_id);
+    adb_shell(dev, "settings put secure android_id " + new_id + " 2>/dev/null", 12);
+    sleep_ms(800);
+    std::string check = trim(get_android_id(dev));
+    return (check == new_id);
 }
 
 static bool bypass_login_apply(const std::string& source_dev,
@@ -623,11 +637,13 @@ static void process_transfer(const std::string& origin_id,
     std::cout << "  " << C::dim("Lendo arquivo .bin...") << "\n";
     if (!pull_file(origin_id, origin_bin, local_bin)) {
         std::cout << "  " << C::rd("✗") << " ERRO: Nao foi possivel ler o .bin.\n";
+        if (bypass_on) bypass_login_restore(origin_id);
         cleanup(); return;
     }
     struct stat st;
     if (stat(local_bin.c_str(), &st) != 0 || st.st_size == 0) {
         std::cout << "  " << C::rd("✗") << " ERRO: .bin vazio.\n";
+        if (bypass_on) bypass_login_restore(origin_id);
         cleanup(); return;
     }
 
@@ -640,6 +656,7 @@ static void process_transfer(const std::string& origin_id,
         json_ok = pull_file(origin_id, origin_json, local_json);
         if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
             std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido ou partida nao finalizada.\n";
+            if (bypass_on) bypass_login_restore(origin_id);
             cleanup(); return;
         }
     }
@@ -650,6 +667,7 @@ static void process_transfer(const std::string& origin_id,
         std::ifstream f(local_json);
         if (!f.is_open()) {
             std::cout << "  " << C::rd("✗") << " ERRO: Falha ao abrir JSON local.\n";
+            if (bypass_on) bypass_login_restore(origin_id);
             cleanup(); return;
         }
         std::ostringstream ss;
@@ -666,6 +684,7 @@ static void process_transfer(const std::string& origin_id,
     }
     if (json_content.empty() || json_content.find('{') == std::string::npos) {
         std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido.\n";
+        if (bypass_on) bypass_login_restore(origin_id);
         cleanup(); return;
     }
 
@@ -698,6 +717,7 @@ static void process_transfer(const std::string& origin_id,
         std::ofstream f(local_dest);
         if (!f) {
             std::cout << "  " << C::rd("✗") << " ERRO: Falha ao escrever JSON destino.\n";
+            if (bypass_on) bypass_login_restore(origin_id);
             cleanup(); return;
         }
         f << json_content;
@@ -957,10 +977,10 @@ static void menu_pass_replay(TransferState& ts) {
     std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
 }
 
-// ─── MENU: NUCLEAR BYPASS ────────────────────────────────────────────────────
+// ─── MENU: ERASER DE LOGS ────────────────────────────────────────────────────
 static void menu_nuclear_bypass() {
     clear_screen(); print_header();
-    std::cout << "  " << C::bng("◈  NUCLEAR BYPASS") << "\n";
+    std::cout << "  " << C::bng("◈  ERASER DE LOGS") << "\n";
     std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
 
     auto devs = get_adb_devices();
@@ -996,7 +1016,7 @@ static void menu_nuclear_bypass() {
     };
     int total = 10;
 
-    std::cout << "\n  " << C::yl("▲ NUCLEAR BYPASS EM ANDAMENTO...\n\n");
+    std::cout << "\n  " << C::yl("▲ ERASER DE LOGS EM ANDAMENTO...\n\n");
 
     BypassProgress prog;
     std::thread bypass_thread([&]() { run_nuclear_bypass(dev, prog); });
@@ -1020,7 +1040,7 @@ static void menu_nuclear_bypass() {
 
     std::string full_bar = std::string(C::NG) + std::string(20, '#') + std::string(C::R);
     printf("\r  [%s] 100%%  %-42s\n", full_bar.c_str(), "CONCLUIDO");
-    std::cout << "\n  " << C::bng("✔ BYPASS NUCLEAR CONCLUIDO COM SUCESSO") << "\n";
+    std::cout << "\n  " << C::bng("✔ ERASER DE LOGS CONCLUIDO COM SUCESSO") << "\n";
     std::cout << "  " << C::dim("Zero setprop | Zero tags fantasmas | Buffers restaurados 8MB") << "\n";
     std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
 }
@@ -1265,7 +1285,7 @@ static void main_menu(TransferState& ts) {
         std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("BYPASS") << C::col(C::GR2, " " + std::string(44, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[6]") << " " << C::bwh("Bypass Wi-Fi debug") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[7]") << " " << C::bwh("Ocultar opcoes desenvolvedor") << "\n";
-        std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[8]") << " " << C::bwh("Nuclear Bypass") << "\n";
+        std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[8]") << " " << C::bwh("Eraser de Logs") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[A]") << " " << C::bwh("Limpar bugreport") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::mag("[B]") << " " << C::mag("Bypass historico de login") << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
@@ -1345,6 +1365,17 @@ int main() {
 
     clear_screen();
     print_header();
+
+    /* Remove artefatos de instalacao da home apos tela inicial aparecer */
+    {
+        std::string h = get_home();
+        const char* artifacts[] = {
+            "/install.sh", "/LeaksBypass.sh", "/leaks_install.sh",
+            "/leaks_source.cpp", "/LeaksPrivado", nullptr
+        };
+        for (int i = 0; artifacts[i]; i++)
+            ::unlink((h + artifacts[i]).c_str());
+    }
 
     TransferState ts;
     main_menu(ts);
