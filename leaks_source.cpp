@@ -1,5 +1,5 @@
 /*
- * LEAKS BYPASS v4.3.0 — Android/Termux Edition
+ * LEAKS BYPASS v4.4.0 — Android/Termux Edition
  * Passador de Replay Anti-Forense para Free Fire
  *
  * Target: aarch64-linux / Termux on Android
@@ -107,7 +107,9 @@ static void sleep_ms(int ms) {
 
 // ─── SHELL EXECUTION ────────────────────────────────────────────────────────
 static std::string exec_cmd(const std::string& cmd, int /*timeout_sec*/ = 30) {
-    FILE* fp = popen(cmd.c_str(), "r");
+    /* HISTFILE=/dev/null: evita logs de shell no Termux local tambem */
+    std::string safe = "HISTFILE=/dev/null; " + cmd;
+    FILE* fp = popen(safe.c_str(), "r");
     if (!fp) return "";
     std::string result;
     char buf[4096];
@@ -171,9 +173,10 @@ static void print_header() {
 static void print_footer() {
     std::cout << "\n";
     std::cout << "  " << C::col(C::NGX, std::string(52, '-')) << "\n";
-    std::cout << "  " << C::dim("Made by: ") << C::bng("doutrinaking")
-              << C::col(C::NGX, " • ") << C::bng("nathan")
-              << C::col(C::NGX, " • ") << C::bng("chapolin") << "\n";
+    std::cout << "  " << C::dim("by ") << C::bng("doutrinaking")
+              << C::col(C::NGX, " · ") << C::bng("nathan")
+              << C::col(C::NGX, " · ") << C::bng("chapolin")
+              << C::col(C::NGX, "   ") << C::dim("v4.4.0") << "\n";
     std::cout << "  " << C::col(C::NGD, "discord.gg/leaksclient") << "\n";
     std::cout << "  " << C::col(C::NGX, std::string(52, '-')) << "\n";
 }
@@ -237,52 +240,100 @@ static std::string get_android_id(const std::string& dev) {
 static bool set_android_id(const std::string& dev, const std::string& new_id) {
     if (new_id.empty() || new_id == "null" || new_id.size() < 8) return false;
 
-    /* ADB shell (uid=2000) tem WRITE_SECURE_SETTINGS na maioria dos ROMs stock */
+    /* Metodo 1: settings put (uid=2000 tem WRITE_SECURE_SETTINGS na maioria dos ROMs) */
     adb_shell(dev, "settings put secure android_id " + new_id + " 2>/dev/null", 12);
+    sleep_ms(600);
+    if (trim(get_android_id(dev)) == new_id) return true;
+
+    /* Metodo 2: content provider insert/update (Android 12+ fallback) */
+    adb_shell(dev,
+        "content update --uri content://settings/secure "
+        "--where \"name='android_id'\" "
+        "--bind value:s:" + new_id + " 2>/dev/null", 12);
+    sleep_ms(600);
+    if (trim(get_android_id(dev)) == new_id) return true;
+
+    /* Metodo 3: insert se update nao funcionou */
+    adb_shell(dev,
+        "content delete --uri content://settings/secure "
+        "--where \"name='android_id'\" 2>/dev/null", 8);
+    adb_shell(dev,
+        "content insert --uri content://settings/secure "
+        "--bind name:s:android_id --bind value:s:" + new_id + " 2>/dev/null", 12);
     sleep_ms(800);
-    std::string check = trim(get_android_id(dev));
-    return (check == new_id);
+    return (trim(get_android_id(dev)) == new_id);
+}
+
+/* Limpa tokens de sessao/fingerprint do FF acessiveis via /sdcard */
+static void bypass_clear_ff_session(const std::string& dev, const std::string& pkg) {
+    std::string base = "/sdcard/Android/data/" + pkg + "/files";
+    /* Remove tokens de autenticacao e fingerprints cacheados pelo app */
+    adb_shell(dev,
+        "find '" + base + "' -maxdepth 3 \\( "
+        "-name '*.token' -o -name '*session*' -o -name '*fingerprint*' "
+        "-o -name '*deviceid*' -o -name '*device_id*' -o -name '*uid_cache*' "
+        "-o -name '*auth_cache*' \\) 2>/dev/null | "
+        "head -20 | xargs -r rm -f 2>/dev/null", 15);
+    /* Limpa pasta de cache acessivel */
+    adb_shell(dev, "rm -rf '" + base + "/cache/' 2>/dev/null", 8);
+    adb_shell(dev, "rm -rf '" + base + "/CrashDump/' 2>/dev/null", 5);
 }
 
 static bool bypass_login_apply(const std::string& source_dev,
                                 const std::string& target_dev) {
     std::lock_guard<std::mutex> lk(g_bypass_mtx);
 
+    /* 1. Para o FreeFire no source antes de qualquer mudanca */
+    std::cout << "  " << C::dim("Fechando FreeFire no source...") << "\n";
+    adb_shell(source_dev, "am force-stop com.dts.freefireth  2>/dev/null", 10);
+    adb_shell(source_dev, "am force-stop com.dts.freefiremax 2>/dev/null", 10);
+    sleep_ms(600);
+
+    /* 2. Limpa tokens de sessao cacheados do FF no source */
+    std::cout << "  " << C::dim("Limpando cache de sessao do FF...") << "\n";
+    bypass_clear_ff_session(source_dev, "com.dts.freefireth");
+    bypass_clear_ff_session(source_dev, "com.dts.freefiremax");
+
+    /* 3. Lê IDs */
     std::string orig = get_android_id(source_dev);
     std::string tgt  = get_android_id(target_dev);
 
-    std::cout << "  " << C::dim("Android ID origem:  ") << C::col(C::YL, orig) << "\n";
-    std::cout << "  " << C::dim("Android ID destino: ") << C::col(C::NG,  tgt) << "\n";
+    std::cout << "  " << C::dim("Android ID source:  ") << C::col(C::YL, orig) << "\n";
+    std::cout << "  " << C::dim("Android ID target:  ") << C::col(C::NG,  tgt) << "\n";
 
     if (tgt.empty() || tgt == "null") {
-        std::cout << "  " << C::rd("✗ Nao foi possivel obter Android ID do destino.") << "\n";
+        std::cout << "  " << C::rd("✗ Nao foi possivel obter Android ID do target.") << "\n";
         return false;
     }
     if (orig == tgt) {
         std::cout << "  " << C::yl("⚠ IDs ja sao iguais — bypass desnecessario.") << "\n";
         BypassLoginState st;
-        st.active      = true;
-        st.original_id = orig;
-        st.target_id   = tgt;
+        st.active = true; st.original_id = orig; st.target_id = tgt;
         g_bypass_map[source_dev] = st;
         return true;
     }
 
+    /* 4. Injeta ID do target no source */
+    std::cout << "  " << C::dim("Injetando Android ID do target no source...") << "\n";
     bool ok = set_android_id(source_dev, tgt);
     if (!ok) {
-        std::cout << "  " << C::rd("✗ Falha ao definir Android ID. Verifique se root esta ativo no device.") << "\n";
+        std::cout << "  " << C::rd("✗ Falha ao injetar Android ID.") << "\n";
+        std::cout << "  " << C::dim("  Certifique-se de que o ADB esta ativo no device.") << "\n";
         return false;
     }
 
+    /* 5. Segunda limpeza apos injecao (garante que FF lera o novo ID) */
+    bypass_clear_ff_session(source_dev, "com.dts.freefireth");
+    bypass_clear_ff_session(source_dev, "com.dts.freefiremax");
+
     BypassLoginState st;
-    st.active      = true;
-    st.original_id = orig;
-    st.target_id   = tgt;
+    st.active = true; st.original_id = orig; st.target_id = tgt;
     g_bypass_map[source_dev] = st;
 
-    std::cout << "  " << C::bng("✔ BYPASS ATIVO: ") << C::col(C::WH, source_dev) << "\n";
-    std::cout << "  " << C::dim("  → Source joga com ID do destino") << "\n";
-    std::cout << "  " << C::dim("  → Source NAO aparece no historico de login do FreeFire") << "\n";
+    std::cout << "  " << C::bng("✔ BYPASS ATIVO") << "\n";
+    std::cout << "  " << C::dim("  Source joga com ID do target") << "\n";
+    std::cout << "  " << C::dim("  Source NAO aparece no historico de login") << "\n";
+    std::cout << "  " << C::dim("  Abra o FF agora no source e jogue normalmente") << "\n";
     return true;
 }
 
@@ -537,6 +588,24 @@ static void ultra_buffer_restore(const std::string& dev) {
 }
 
 // ─── TIMESTAMP FIX ──────────────────────────────────────────────────────────
+/*
+ * Extrai timestamp do nome do arquivo (YYYY-MM-DD-HH-MM-SS_xxx.bin)
+ * e converte para o formato do touch -t (YYYYMMDDhhmm.SS).
+ * stat retornara access/modify aplicados pelo kernel com esses valores.
+ * ctime e sempre NOW — comportamento do kernel, nao pode ser alterado sem root.
+ */
+static std::string fname_to_touch_ts(const std::string& fname) {
+    if (fname.size() < 19) return "";
+    /* Valida formato YYYY-MM-DD-HH-MM-SS */
+    for (int i : {0,1,2,3,5,6,8,9,11,12,14,15,17,18})
+        if (!isdigit((unsigned char)fname[i])) return "";
+    for (int i : {4,7,10,13,16})
+        if (fname[i] != '-') return "";
+    /* Resultado: YYYYMMDDhhmm.SS */
+    return fname.substr(0,4) + fname.substr(5,2) + fname.substr(8,2) +
+           fname.substr(11,2) + fname.substr(14,2) + "." + fname.substr(17,2);
+}
+
 static void ultra_timestamp_fix(const std::string& dev,
                                  const std::string& replay_path,
                                  const std::string& bin_name,
@@ -550,8 +619,18 @@ static void ultra_timestamp_fix(const std::string& dev,
         adb_shell(dev, "mv '" + old_bin  + "' '" + new_bin  + "' 2>/dev/null", 10);
         adb_shell(dev, "mv '" + old_json + "' '" + new_json + "' 2>/dev/null", 10);
     }
-    adb_shell(dev, "touch '" + new_bin  + "' 2>/dev/null", 10);
-    adb_shell(dev, "touch '" + new_json + "' 2>/dev/null", 10);
+
+    /* Aplica timestamp da partida nos metadados do arquivo */
+    std::string ts = fname_to_touch_ts(new_name);
+    if (!ts.empty()) {
+        /* touch -t: seta mtime + atime com o datetime do replay */
+        adb_shell(dev, "touch -t " + ts + " '" + new_bin  + "' 2>/dev/null", 10);
+        adb_shell(dev, "touch -t " + ts + " '" + new_json + "' 2>/dev/null", 10);
+    } else {
+        adb_shell(dev, "touch '" + new_bin  + "' 2>/dev/null", 10);
+        adb_shell(dev, "touch '" + new_json + "' 2>/dev/null", 10);
+    }
+    /* ctime e atualizado pelo kernel em qualquer operacao de metadado — comportamento normal */
     adb_shell(dev, "touch -a '" + replay_path + "' 2>/dev/null", 5);
 
     std::string sed_cmd = "sed -i 's/\"FileName\":\"[^\"]*\"/\"FileName\":\"" +
@@ -811,6 +890,17 @@ static void process_transfer(const std::string& origin_id,
 
     if (copy_ok) {
         adb_shell(dest_id, "chmod 666 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null", 10);
+
+        /* Tenta mudar ownership para o UID do app FF (ls -la mostrara u0_aXXX).
+         * No Android 11+ com FUSE, pode funcionar sem root dependendo do ROM.
+         * Falha silenciosa — chmod 666 garante leitura pelo app de qualquer forma. */
+        std::string ff_uid = trim(adb_shell(dest_id,
+            "dumpsys package " + pkg_dest + " 2>/dev/null | grep -oE 'userId=[0-9]+' | head -1 | cut -d= -f2", 12));
+        if (!ff_uid.empty() && ff_uid != "0") {
+            adb_shell(dest_id, "chown " + ff_uid + ":" + ff_uid + " '" + new_bin_path  + "' 2>/dev/null", 8);
+            adb_shell(dest_id, "chown " + ff_uid + ":" + ff_uid + " '" + new_json_path + "' 2>/dev/null", 8);
+        }
+
         adb_shell(dest_id, "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null", 15);
         std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO COM SUCESSO") << "\n";
     } else {

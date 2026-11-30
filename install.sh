@@ -32,9 +32,27 @@ fi
 
 cd "$DIR"
 
-echo "  [*] Compilando — aguarde..."
-# CORREÇÃO: removido -static (causava erro ld.lld no Termux)
-clang++ -O2 -std=c++17 -o LeaksBypass leaks_source.cpp -lpthread
+printf "  [*] Compilando — aguarde...\n"
+clang++ -O2 -std=c++17 -o LeaksBypass leaks_source.cpp -lpthread >/tmp/.lk_ce 2>&1 &
+CID=$!
+i=0
+while kill -0 "$CID" 2>/dev/null; do
+    case $((i % 4)) in
+        0) SP="|" ;; 1) SP="/" ;; 2) SP="-" ;; *) SP="\\\\" ;;
+    esac
+    p=$((i % 20 + 1))
+    BAR="$(printf '%-20s' "$(printf '#%.0s' $(seq 1 $p))" | tr ' ' '.')"
+    printf "\r  \033[32m[%s]\033[0m \033[1m%s\033[0m" "$BAR" "$SP"
+    sleep 0.25
+    i=$((i + 1))
+done
+wait "$CID"; EC=$?
+if [ "$EC" -ne 0 ]; then
+    printf "\r  \033[31m[ERRO DE COMPILACAO — veja abaixo]\033[0m\n\n"
+    cat /tmp/.lk_ce; rm -f /tmp/.lk_ce; exit 1
+fi
+printf "\r  \033[32m[####################]\033[0m \033[1m✔ CONCLUIDO\033[0m          \n"
+rm -f /tmp/.lk_ce
 
 echo "  [*] Instalando em $BIN ..."
 cp LeaksBypass "$BIN"
