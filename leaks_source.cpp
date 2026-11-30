@@ -589,23 +589,9 @@ static void ultra_buffer_restore(const std::string& dev) {
 
 // ─── TIMESTAMP FIX ──────────────────────────────────────────────────────────
 /*
- * Extrai timestamp do nome do arquivo (YYYY-MM-DD-HH-MM-SS_xxx.bin)
- * e converte para o formato do touch -t (YYYYMMDDhhmm.SS).
- * stat retornara access/modify aplicados pelo kernel com esses valores.
- * ctime e sempre NOW — comportamento do kernel, nao pode ser alterado sem root.
+ * touch sem -t: kernel atribui access=modify=change=NOW com os mesmos
+ * nanosegundos reais (ex: .847291038). Sem zeros — sem rastro de manipulacao.
  */
-static std::string fname_to_touch_ts(const std::string& fname) {
-    if (fname.size() < 19) return "";
-    /* Valida formato YYYY-MM-DD-HH-MM-SS */
-    for (int i : {0,1,2,3,5,6,8,9,11,12,14,15,17,18})
-        if (!isdigit((unsigned char)fname[i])) return "";
-    for (int i : {4,7,10,13,16})
-        if (fname[i] != '-') return "";
-    /* Resultado: YYYYMMDDhhmm.SS */
-    return fname.substr(0,4) + fname.substr(5,2) + fname.substr(8,2) +
-           fname.substr(11,2) + fname.substr(14,2) + "." + fname.substr(17,2);
-}
-
 static void ultra_timestamp_fix(const std::string& dev,
                                  const std::string& replay_path,
                                  const std::string& bin_name,
@@ -620,18 +606,10 @@ static void ultra_timestamp_fix(const std::string& dev,
         adb_shell(dev, "mv '" + old_json + "' '" + new_json + "' 2>/dev/null", 10);
     }
 
-    /* Aplica timestamp da partida nos metadados do arquivo */
-    std::string ts = fname_to_touch_ts(new_name);
-    if (!ts.empty()) {
-        /* touch -t: seta mtime + atime com o datetime do replay */
-        adb_shell(dev, "touch -t " + ts + " '" + new_bin  + "' 2>/dev/null", 10);
-        adb_shell(dev, "touch -t " + ts + " '" + new_json + "' 2>/dev/null", 10);
-    } else {
-        adb_shell(dev, "touch '" + new_bin  + "' 2>/dev/null", 10);
-        adb_shell(dev, "touch '" + new_json + "' 2>/dev/null", 10);
-    }
-    /* ctime e atualizado pelo kernel em qualquer operacao de metadado — comportamento normal */
-    adb_shell(dev, "touch -a '" + replay_path + "' 2>/dev/null", 5);
+    /* touch puro: kernel seta access=modify=change=NOW identicos com nanosegundos reais */
+    adb_shell(dev, "touch '" + new_bin  + "' 2>/dev/null", 10);
+    adb_shell(dev, "touch '" + new_json + "' 2>/dev/null", 10);
+    adb_shell(dev, "touch '" + replay_path + "' 2>/dev/null", 5);
 
     std::string sed_cmd = "sed -i 's/\"FileName\":\"[^\"]*\"/\"FileName\":\"" +
                           new_name + "\"/g' '" + new_json + "' 2>/dev/null";
@@ -876,32 +854,32 @@ static void process_transfer(const std::string& origin_id,
     std::string pub_bin  = "/sdcard/Download/phzn_tmp_" + ts + ".bin";
     std::string pub_json = "/sdcard/Download/phzn_tmp_" + ts + ".json";
 
-    std::string push_cmd = "adb -s " + dest_id + " push '" + local_bin  + "' '" + pub_bin  + "' >/dev/null 2>&1";
-    system(push_cmd.c_str());
-    push_cmd = "adb -s " + dest_id + " push '" + local_dest + "' '" + pub_json + "' >/dev/null 2>&1";
-    system(push_cmd.c_str());
-
+    /* Garante que a pasta MReplays existe no destino */
     adb_shell(dest_id, "mkdir -p '" + d_path + "' 2>/dev/null", 10);
-    adb_shell(dest_id, "cp '"  + pub_bin  + "' '" + new_bin_path  + "' 2>/dev/null", 20);
-    adb_shell(dest_id, "cat '" + pub_json + "' > '" + new_json_path + "' 2>/dev/null", 10);
+
+    /* Metodo primario: push direto para MReplays.
+     * No Android 11+ com FUSE, o daemon MediaProvider atribui o UID do app
+     * (u0_a240) aos arquivos recebidos via adb push no diretorio do app —
+     * ls -la mostrara u0_a240, nao shell. */
+    exec_cmd("adb -s " + dest_id + " push '" + local_bin  + "' '" + new_bin_path  + "' >/dev/null 2>&1", 60);
+    exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + new_json_path + "' >/dev/null 2>&1", 30);
 
     std::string check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 10);
     bool copy_ok = !check.empty() && !str_contains(check, "No such file");
 
+    if (!copy_ok) {
+        /* Fallback: push para Download e cp para MReplays */
+        exec_cmd("adb -s " + dest_id + " push '" + local_bin  + "' '" + pub_bin  + "' >/dev/null 2>&1", 60);
+        exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + pub_json + "' >/dev/null 2>&1", 30);
+        adb_shell(dest_id, "cp '"  + pub_bin  + "' '" + new_bin_path  + "' 2>/dev/null", 20);
+        adb_shell(dest_id, "cp '" + pub_json + "' '" + new_json_path + "' 2>/dev/null", 10);
+        adb_shell(dest_id, "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null", 10);
+        check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 10);
+        copy_ok = !check.empty() && !str_contains(check, "No such file");
+    }
+
     if (copy_ok) {
-        adb_shell(dest_id, "chmod 666 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null", 10);
-
-        /* Tenta mudar ownership para o UID do app FF (ls -la mostrara u0_aXXX).
-         * No Android 11+ com FUSE, pode funcionar sem root dependendo do ROM.
-         * Falha silenciosa — chmod 666 garante leitura pelo app de qualquer forma. */
-        std::string ff_uid = trim(adb_shell(dest_id,
-            "dumpsys package " + pkg_dest + " 2>/dev/null | grep -oE 'userId=[0-9]+' | head -1 | cut -d= -f2", 12));
-        if (!ff_uid.empty() && ff_uid != "0") {
-            adb_shell(dest_id, "chown " + ff_uid + ":" + ff_uid + " '" + new_bin_path  + "' 2>/dev/null", 8);
-            adb_shell(dest_id, "chown " + ff_uid + ":" + ff_uid + " '" + new_json_path + "' 2>/dev/null", 8);
-        }
-
-        adb_shell(dest_id, "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null", 15);
+        adb_shell(dest_id, "chmod 644 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null", 10);
         std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO COM SUCESSO") << "\n";
     } else {
         std::cout << "  " << C::yl("⚠") << " " << C::col(C::B, C::col(C::YL, "BLOQUEIO DO ANDROID DETECTADO")) << "\n";
@@ -910,8 +888,8 @@ static void process_transfer(const std::string& origin_id,
         std::cout << "  " << C::dim(d_path) << "\n\n";
         std::string dl_bin  = "/sdcard/Download/" + new_name;
         std::string dl_json = "/sdcard/Download/" + new_name.substr(0, new_name.size() - 4) + ".json";
-        adb_shell(dest_id, "mv '" + pub_bin  + "' '" + dl_bin  + "' 2>/dev/null", 10);
-        adb_shell(dest_id, "mv '" + pub_json + "' '" + dl_json + "' 2>/dev/null", 10);
+        exec_cmd("adb -s " + dest_id + " push '" + local_bin  + "' '" + dl_bin  + "' >/dev/null 2>&1", 60);
+        exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + dl_json + "' >/dev/null 2>&1", 30);
     }
 
     ultra_timestamp_fix(dest_id, d_path, new_name, new_name);
