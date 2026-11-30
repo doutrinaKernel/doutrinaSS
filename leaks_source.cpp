@@ -1499,6 +1499,10 @@ static void menu_tcp_close_ports() {
 
 // ─── MENU PRINCIPAL ──────────────────────────────────────────────────────────
 static void main_menu(TransferState& ts) {
+    /* Entra no modo tela alternativa — tela limpa, sem scrollback (como vim/htop) */
+    printf("\033[?1049h\033[H");
+    fflush(stdout);
+
     while (true) {
         /* 1. Coleta dados lentos ANTES de qualquer output no terminal */
         auto devs = get_adb_devices();
@@ -1577,6 +1581,9 @@ static void main_menu(TransferState& ts) {
                         set_android_id(kv.first, kv.second.original_id);
                 }
             }
+            /* Sai da tela alternativa antes de restaurar terminal */
+            printf("\033[?1049l");
+            fflush(stdout);
             clear_screen();
             std::cout << "\n  " << C::col(C::NGD, "bye.") << "\n\n";
             break;
