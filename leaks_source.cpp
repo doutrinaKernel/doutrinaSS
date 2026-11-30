@@ -957,6 +957,65 @@ static void monitor_loop(TransferState& ts_state) {
     }
 }
 
+// ─── INPUT RAW (imune ao IME do Android) ─────────────────────────────────────
+/* Em modo cooked o IME envia char + BS imediatamente, apagando o echo.
+ * raw_read_line() lê byte a byte com drain de 50ms, ecoando manualmente.
+ * Substitui todos os raw_getline( ...) nos sub-menus. */
+static std::string raw_read_line() {
+    struct termios t_old, t_raw, t_nb;
+    tcgetattr(STDIN_FILENO, &t_old);
+    t_raw = t_old;
+    t_raw.c_lflag &= ~(ICANON | ECHO);
+    t_raw.c_cc[VMIN]  = 1;
+    t_raw.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
+
+    std::string result;
+    for (;;) {
+        char rbuf[64] = {};
+        int  total    = 0;
+
+        if (read(STDIN_FILENO, rbuf, 1) != 1) break;
+        total = 1;
+
+        /* Drena 50ms para capturar o BS do IME antes de processar */
+        usleep(50000);
+        t_nb = t_raw;
+        t_nb.c_cc[VMIN]  = 0;
+        t_nb.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSANOW, &t_nb);
+        int n;
+        while (total < (int)sizeof(rbuf) - 1 &&
+               (n = read(STDIN_FILENO, rbuf + total, sizeof(rbuf) - 1 - total)) > 0)
+            total += n;
+        tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
+
+        bool got_enter = false;
+        bool got_bs    = false;
+        char got_c     = '\0';
+        for (int i = 0; i < total; i++) {
+            unsigned char uc = (unsigned char)rbuf[i];
+            if (uc == '\r' || uc == '\n') { got_enter = true; break; }
+            if (uc == 127 || uc == 8)     { got_bs    = true; break; }
+            if (uc > ' ' && uc < 127)     { got_c = (char)uc; break; }
+        }
+
+        if (got_enter) break;
+        if (got_bs && !result.empty()) {
+            result.pop_back();
+            write(STDOUT_FILENO, "\x08 \x08", 3);
+        } else if (got_c) {
+            result += got_c;
+            write(STDOUT_FILENO, &got_c, 1);
+        }
+    }
+
+    write(STDOUT_FILENO, "\n", 1);
+    tcsetattr(STDIN_FILENO, TCSANOW, &t_old);
+    return result;
+}
+static void raw_getline(std::string& out) { out = raw_read_line(); }
+
 // ─── MENU: PAREAR ────────────────────────────────────────────────────────────
 static void menu_pair() {
     clear_screen(); print_header();
@@ -964,13 +1023,13 @@ static void menu_pair() {
     std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     std::string ip, port, code;
-    std::cout << "  " << C::col(C::NGD, "IP") << "  › "; std::getline(std::cin, ip);  ip = trim(ip);
-    std::cout << "  " << C::col(C::NGD, "PORTA PAREAMENTO") << "  › "; std::getline(std::cin, port); port = trim(port);
-    std::cout << "  " << C::col(C::NGD, "CODIGO") << "  › "; std::getline(std::cin, code); code = trim(code);
+    std::cout << "  " << C::col(C::NGD, "IP") << "  › "; raw_getline(ip);  ip = trim(ip);
+    std::cout << "  " << C::col(C::NGD, "PORTA PAREAMENTO") << "  › "; raw_getline( port); port = trim(port);
+    std::cout << "  " << C::col(C::NGD, "CODIGO") << "  › "; raw_getline( code); code = trim(code);
 
     if (ip.empty() || port.empty() || code.empty()) {
         std::cout << "\n  " << C::rd("✘  TODOS OS CAMPOS SAO OBRIGATORIOS") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1003,7 +1062,7 @@ static void menu_pair() {
 
     if (paired) {
         std::cout << "\n  " << C::bng("✔") << " PAREADO\n";
-        std::cout << "  " << C::col(C::NGD, "PORTA CONEXAO") << " › "; std::getline(std::cin, port);
+        std::cout << "  " << C::col(C::NGD, "PORTA CONEXAO") << " › "; raw_getline( port);
         port = trim(port);
         if (port.empty()) port = "37000";
         std::string target = ip + ":" + port;
@@ -1042,7 +1101,7 @@ static void menu_pair() {
         std::cout << "  " << C::rd("✘ PAREAMENTO FALHOU") << "\n";
         std::cout << "  " << C::dim("Dica: gere um novo codigo no celular remoto e tente novamente.") << "\n";
     }
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: LISTAR DISPOSITIVOS ───────────────────────────────────────────────
@@ -1059,7 +1118,7 @@ static void menu_list_devices() {
         std::string bp_lbl = bp ? C::mag("  [BYPASS HIST.]") : "";
         std::cout << "  " << C::col(C::NGX, "│") << "  " << kind << "  " << C::bwh(d) << bp_lbl << "\n";
     }
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: PASSAR REPLAY ─────────────────────────────────────────────────────
@@ -1072,7 +1131,7 @@ static void menu_pass_replay(TransferState& ts) {
     if (devs.size() < 2) {
         std::cout << "  " << C::yl("⚠ ATENCAO: Voce precisa ter OS DOIS celulares conectados.") << "\n";
         std::cout << "  " << C::dim("Use a opcao [1] para conectar os dispositivos.") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1083,7 +1142,7 @@ static void menu_pass_replay(TransferState& ts) {
                   << " " << C::bwh(devs[i])
                   << (bp ? C::mag("  [BYPASS HIST.]") : "") << "\n";
     }
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; raw_getline( idx_s);
     int src_idx = 0;
     try { src_idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
     if (src_idx < 0 || src_idx >= (int)devs.size()) return;
@@ -1094,7 +1153,7 @@ static void menu_pass_replay(TransferState& ts) {
         if (devs[i] == origin_id) continue;
         std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(devs[i]) << "\n";
     }
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::getline(std::cin, idx_s);
+    std::cout << "  " << C::col(C::NG, "›") << " "; raw_getline( idx_s);
     int dst_idx = 0;
     try { dst_idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
     if (dst_idx < 0 || dst_idx >= (int)devs.size() || devs[dst_idx] == origin_id) return;
@@ -1112,7 +1171,7 @@ static void menu_pass_replay(TransferState& ts) {
 
     if (bins.empty()) {
         std::cout << "  " << C::rd("✘ NENHUM REPLAY EM: ") << C::dim(o_path) << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1128,7 +1187,7 @@ static void menu_pass_replay(TransferState& ts) {
     });
     t.join();
 
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: ERASER DE LOGS ────────────────────────────────────────────────────
@@ -1150,7 +1209,7 @@ static void menu_nuclear_bypass() {
     std::cout << "  " << C::col(C::NGD, "Selecione o dispositivo:") << "\n";
     for (size_t i = 0; i < phones.size(); i++)
         std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << "\n";
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; raw_getline( idx_s);
     int idx = 0;
     try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
     if (idx < 0 || idx >= (int)phones.size()) return;
@@ -1196,7 +1255,7 @@ static void menu_nuclear_bypass() {
     printf("\r  [%s] 100%%  %-42s\n", full_bar.c_str(), "CONCLUIDO");
     std::cout << "\n  " << C::bng("✔ ERASER DE LOGS CONCLUIDO COM SUCESSO") << "\n";
     std::cout << "  " << C::dim("Zero setprop | Zero tags fantasmas | Buffers restaurados 8MB") << "\n";
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: FF VERSION ────────────────────────────────────────────────────────
@@ -1208,7 +1267,7 @@ static void menu_ff_version(TransferState& ts) {
     std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[2]") << "  " << C::bwh("Free Fire MAX   ") << "  " << C::dim("com.dts.freefiremax") << "\n";
     std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[3]") << "  " << C::bwh("Origem != Destino") << "  " << C::dim("cross-version") << "\n";
     std::cout << "  " << C::col(C::NGX, "│") << "  " << C::dim("[0]") << "  Voltar\n\n";
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string ch; std::getline(std::cin, ch); ch = trim(ch);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string ch; raw_getline( ch); ch = trim(ch);
     if (ch == "1") {
         ts.origin_ff = ts.dest_ff = "normal";
         std::cout << "  " << C::bng("✔") << " FREE FIRE NORMAL SELECIONADO\n";
@@ -1217,10 +1276,10 @@ static void menu_ff_version(TransferState& ts) {
         std::cout << "  " << C::bng("✔") << " FREE FIRE MAX SELECIONADO\n";
     } else if (ch == "3") {
         std::cout << "\n  " << C::col(C::NGD, "ORIGEM:") << " [1] Normal  [2] MAX\n";
-        std::cout << "  " << C::col(C::NG, "›") << " "; std::string o; std::getline(std::cin, o);
+        std::cout << "  " << C::col(C::NG, "›") << " "; std::string o; raw_getline( o);
         ts.origin_ff = (trim(o) == "2") ? "max" : "normal";
         std::cout << "  " << C::col(C::NGD, "DESTINO:") << " [1] Normal  [2] MAX\n";
-        std::cout << "  " << C::col(C::NG, "›") << " "; std::string d; std::getline(std::cin, d);
+        std::cout << "  " << C::col(C::NG, "›") << " "; std::string d; raw_getline( d);
         ts.dest_ff = (trim(d) == "2") ? "max" : "normal";
         std::cout << "  " << C::bng("✔") << " CROSS-VERSION CONFIGURADO\n";
     }
@@ -1266,14 +1325,14 @@ static void menu_clean_bugreport() {
     auto devs = get_adb_devices();
     if (devs.empty()) {
         std::cout << "  " << C::rd("✘ NENHUM DISPOSITIVO ADB CONECTADO") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
     std::cout << "  " << C::col(C::NGD, "Selecione o dispositivo:") << "\n";
     for (size_t i = 0; i < devs.size(); i++)
         std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(devs[i]) << "\n";
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; raw_getline( idx_s);
     int idx = 0;
     try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
     if (idx < 0 || idx >= (int)devs.size()) return;
@@ -1295,7 +1354,7 @@ static void menu_clean_bugreport() {
 
     if (reports.empty()) {
         std::cout << "  " << C::yl("◌ NENHUM BUGREPORT DETECTADO") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1322,7 +1381,7 @@ static void menu_clean_bugreport() {
 
     std::cout << "\n  " << C::bng("◆ LIMPEZA CONCLUIDA") << "\n";
     std::cout << "  " << C::col(C::NGD, "Arquivos removidos: ") << C::bwh(std::to_string(removed)) << "\n";
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: BYPASS HISTÓRICO DE LOGIN ─────────────────────────────────────────
@@ -1343,7 +1402,7 @@ static void menu_bypass_login() {
 
     if (phones.size() < 2) {
         std::cout << "  " << C::rd("✘ Precisa de 2 celulares conectados para usar o bypass.") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1359,13 +1418,13 @@ static void menu_bypass_login() {
     std::cout << "  " << C::col(C::B, "[1]") << " " << C::bwh("ATIVAR bypass") << C::dim(" (escolhe source e target)") << "\n";
     std::cout << "  " << C::col(C::B, "[2]") << " " << C::bwh("DESATIVAR bypass") << C::dim(" (restaura Android ID do source)") << "\n";
     std::cout << "  " << C::dim("[0]") << " Voltar\n\n";
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string ch; std::getline(std::cin, ch); ch = trim(ch);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string ch; raw_getline( ch); ch = trim(ch);
 
     if (ch == "1") {
         std::cout << "\n  " << C::col(C::NGD, "SOURCE (device que vai jogar — NAO aparecera no historico):") << "\n";
         for (size_t i = 0; i < phones.size(); i++)
             std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << "\n";
-        std::cout << "  " << C::col(C::NG, "›") << " "; std::string s_idx; std::getline(std::cin, s_idx);
+        std::cout << "  " << C::col(C::NG, "›") << " "; std::string s_idx; raw_getline( s_idx);
         int si = 0;
         try { si = std::stoi(trim(s_idx)) - 1; } catch (...) { return; }
         if (si < 0 || si >= (int)phones.size()) return;
@@ -1375,7 +1434,7 @@ static void menu_bypass_login() {
             if ((int)i == si) continue;
             std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << "\n";
         }
-        std::cout << "  " << C::col(C::NG, "›") << " "; std::string t_idx; std::getline(std::cin, t_idx);
+        std::cout << "  " << C::col(C::NG, "›") << " "; std::string t_idx; raw_getline( t_idx);
         int ti = 0;
         try { ti = std::stoi(trim(t_idx)) - 1; } catch (...) { return; }
         if (ti < 0 || ti >= (int)phones.size() || ti == si) return;
@@ -1392,14 +1451,14 @@ static void menu_bypass_login() {
         std::cout << "\n  " << C::col(C::NGD, "Device a restaurar:") << "\n";
         for (size_t i = 0; i < phones.size(); i++)
             std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << "\n";
-        std::cout << "  " << C::col(C::NG, "›") << " "; std::string s_idx; std::getline(std::cin, s_idx);
+        std::cout << "  " << C::col(C::NG, "›") << " "; std::string s_idx; raw_getline( s_idx);
         int si = 0;
         try { si = std::stoi(trim(s_idx)) - 1; } catch (...) { return; }
         if (si < 0 || si >= (int)phones.size()) return;
         bypass_login_restore(phones[si]);
     }
 
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: LIMPAR LOGS TCP ───────────────────────────────────────────────────
@@ -1416,14 +1475,14 @@ static void menu_tcp_clear_logs() {
 
     if (phones.empty()) {
         std::cout << "  " << C::rd("✘ NENHUM CELULAR CONECTADO") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
     std::cout << "  " << C::col(C::NGD, "Selecione o dispositivo:") << "\n";
     for (size_t i = 0; i < phones.size(); i++)
         std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << "\n";
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; raw_getline( idx_s);
     int idx = 0;
     try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
     if (idx < 0 || idx >= (int)phones.size()) return;
@@ -1446,7 +1505,7 @@ static void menu_tcp_clear_logs() {
 
     std::cout << "\n  " << C::bng("✔ LOGS TCP LIMPAS") << "\n";
     std::cout << "  " << C::dim("service.adb.tcp.port: preservado — sem rastro [0]") << "\n";
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU: FECHAR PORTAS TCP ─────────────────────────────────────────────────
@@ -1463,7 +1522,7 @@ static void menu_tcp_close_ports() {
 
     if (phones.empty()) {
         std::cout << "  " << C::rd("✘ NENHUM CELULAR CONECTADO") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1473,7 +1532,7 @@ static void menu_tcp_close_ports() {
         std::string port_s = port.empty() ? C::dim("(sem porta ativa)") : C::col(C::NG, ":" + port);
         std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << " " << port_s << "\n";
     }
-    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; raw_getline( idx_s);
     int idx = 0;
     try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
     if (idx < 0 || idx >= (int)phones.size()) return;
@@ -1482,7 +1541,7 @@ static void menu_tcp_close_ports() {
     std::string cur_port = tcp_get_adb_port(dev);
     if (cur_port.empty()) {
         std::cout << "\n  " << C::yl("◌ Nenhuma porta TCP ativa detectada.") << "\n";
-        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
         return;
     }
 
@@ -1494,7 +1553,7 @@ static void menu_tcp_close_ports() {
     std::cout << "  " << C::bng("✔ PORTA FECHADA") << "\n";
     std::cout << "  " << C::dim("Metodo: iptables DROP + ss -K + adb disconnect local") << "\n";
     std::cout << "  " << C::dim("service.adb.tcp.port: preservado — sem rastro [0]") << "\n";
-    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; raw_getline( tmp);
 }
 
 // ─── MENU PRINCIPAL ──────────────────────────────────────────────────────────
