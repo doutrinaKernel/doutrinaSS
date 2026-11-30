@@ -941,7 +941,11 @@ static void monitor_loop(TransferState& ts_state) {
 
         for (const auto& f : files_now) {
             if (last_set.find(f) == last_set.end()) {
-                std::cout << "\n  " << C::bng("◆") << " NOVO REPLAY DETECTADO: " << C::col(C::WH, f) << "\n";
+                {
+                    std::lock_guard<std::mutex> lk(g_print_mtx);
+                    std::cout << "\n  " << C::bng("◆") << " NOVO REPLAY DETECTADO: " << C::col(C::WH, f) << "\n";
+                    fflush(stdout);
+                }
                 std::thread([=, &ts_state]() {
                     process_transfer(origin_id, dest_id,
                                      ts_state.origin_ff, ts_state.dest_ff, f);
@@ -1495,13 +1499,12 @@ static void menu_tcp_close_ports() {
 
 // ─── MENU PRINCIPAL ──────────────────────────────────────────────────────────
 static void main_menu(TransferState& ts) {
+    /* Oculta cursor durante renders — evita piscar do bloco de texto */
+    printf("\033[?25l"); fflush(stdout);
+
     while (true) {
-        clear_screen();
-        print_header();
-
+        /* 1. Coleta dados lentos ANTES de qualquer output no terminal */
         auto devs = get_adb_devices();
-        print_status_bar(devs, ts.monitoring, ts.origin_ff, ts.dest_ff);
-
         std::vector<std::string> phones;
         for (const auto& d : devs) if (!is_emulator(d)) phones.push_back(d);
 
@@ -1513,20 +1516,24 @@ static void main_menu(TransferState& ts) {
             : (ts.origin_ff == "normal" ? "NORMAL" : "MAX") + std::string(" -> ") +
               (ts.dest_ff   == "normal" ? "NORMAL" : "MAX");
 
-        // CONEXAO
+        /* 2. Monta buffer completo sem tocar no terminal */
+        std::ostringstream buf;
+        auto* saved = std::cout.rdbuf(buf.rdbuf());
+
+        print_header();
+        print_status_bar(devs, ts.monitoring, ts.origin_ff, ts.dest_ff);
+
         std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("CONEXAO") << C::col(C::GR2, " " + std::string(42, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[1]") << " " << C::bwh("Parear dispositivo") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[2]") << " " << C::bwh("Listar dispositivos") << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
 
-        // PASSAR REPLAY
         std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("PASSAR REPLAY") << C::col(C::GR2, " " + std::string(36, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[3]") << " " << C::bwh("Passar replay") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[4]") << " " << mon_lbl << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[5]") << " " << C::bwh("Versao FF:") << " " << C::col(C::NG, ff_ver) << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
 
-        // BYPASS
         std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("BYPASS") << C::col(C::GR2, " " + std::string(44, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[6]") << " " << C::bwh("Bypass Wi-Fi debug") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[7]") << " " << C::bwh("Ocultar opcoes desenvolvedor") << "\n";
@@ -1537,16 +1544,31 @@ static void main_menu(TransferState& ts) {
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[D]") << " " << C::bwh("Fechar portas TCP") << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
 
-        // SISTEMA
         std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("SISTEMA") << C::col(C::GR2, " " + std::string(43, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[R]") << " " << C::bwh("Reiniciar servidor ADB") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::dim("[0]") << " " << C::dim("Sair") << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n";
 
         print_footer();
+        std::cout << "\n  " << C::col(C::NG, "›") << " ";
 
-        std::cout << "\n  " << C::col(C::NG, "›") << " "; std::string ch; std::getline(std::cin, ch);
+        /* 3. Restaura cout, render atomico: cursor home + buffer + limpa abaixo */
+        std::cout.rdbuf(saved);
+        {
+            std::lock_guard<std::mutex> lk(g_print_mtx);
+            printf("\033[H");
+            const std::string& s = buf.str();
+            fwrite(s.c_str(), 1, s.size(), stdout);
+            printf("\033[0J\033[?25h");  /* limpa resto da tela + mostra cursor */
+            fflush(stdout);
+        }
+
+        /* 4. Input */
+        std::string ch; std::getline(std::cin, ch);
         ch = to_lower(trim(ch));
+
+        /* 5. Oculta cursor enquanto processa */
+        printf("\033[?25l"); fflush(stdout);
 
         if (ch == "0") {
             if (ts.monitoring) {
@@ -1554,7 +1576,6 @@ static void main_menu(TransferState& ts) {
                 ts.monitor_running.store(false);
                 if (ts.monitor_thread.joinable()) ts.monitor_thread.join();
             }
-            /* Restaura todos os Android IDs antes de sair */
             {
                 std::lock_guard<std::mutex> lk(g_bypass_mtx);
                 for (auto& kv : g_bypass_map) {
@@ -1562,6 +1583,7 @@ static void main_menu(TransferState& ts) {
                         set_android_id(kv.first, kv.second.original_id);
                 }
             }
+            printf("\033[?25h");
             clear_screen();
             std::cout << "\n  " << C::col(C::NGD, "bye.") << "\n\n";
             break;
