@@ -1562,9 +1562,37 @@ static void main_menu(TransferState& ts) {
             fflush(stdout);
         }
 
-        /* 4. Input */
-        std::string ch; std::getline(std::cin, ch);
-        ch = to_lower(trim(ch));
+        /* 4. Input em modo raw — um toque = uma tecla, sem IME do Android interferindo.
+         * Em cooked mode o IME envia o char + delete imediatamente (composing state),
+         * apagando a tecla. Raw mode lê bytes diretos sem passar pelo IME. */
+        std::string ch;
+        {
+            struct termios t_old, t_raw;
+            tcgetattr(STDIN_FILENO, &t_old);
+            t_raw = t_old;
+            t_raw.c_lflag &= ~(ICANON | ECHO);
+            t_raw.c_cc[VMIN]  = 1;
+            t_raw.c_cc[VTIME] = 0;
+            tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
+
+            char c = '\0';
+            if (read(STDIN_FILENO, &c, 1) != 1) c = '\0';
+
+            /* Drena bytes extras de sequencias de escape (teclas de seta, etc) */
+            if (c == '\033') {
+                struct termios t_drain = t_raw;
+                t_drain.c_cc[VMIN]  = 0;
+                t_drain.c_cc[VTIME] = 1;   /* 0.1s timeout */
+                tcsetattr(STDIN_FILENO, TCSANOW, &t_drain);
+                char tmp[16];
+                while (read(STDIN_FILENO, tmp, sizeof(tmp)) > 0) {}
+                c = '\0';
+            }
+
+            tcsetattr(STDIN_FILENO, TCSANOW, &t_old);
+            ch = (c == '\0' || c == '\n' || c == '\r') ? "" : std::string(1, c);
+        }
+        ch = to_lower(ch);
 
         if (ch == "0") {
             if (ts.monitoring) {
