@@ -224,14 +224,9 @@ static std::string get_android_id(const std::string& dev) {
 static bool set_android_id(const std::string& dev, const std::string& new_id) {
     if (new_id.empty() || new_id == "null") return false;
 
-    /* Tenta via root */
-    adb_shell(dev, "su -c \"settings put secure android_id " + new_id + "\" 2>/dev/null", 10);
-    sleep_ms(500);
-    if (trim(get_android_id(dev)) == new_id) return true;
-
-    /* Fallback: settings direto */
-    adb_shell(dev, "settings put secure android_id " + new_id + " 2>/dev/null", 10);
-    sleep_ms(500);
+    /* ADB shell (uid=2000) tem WRITE_SECURE_SETTINGS na maioria dos ROMs stock */
+    adb_shell(dev, "settings put secure android_id " + new_id, 10);
+    sleep_ms(600);
     return (trim(get_android_id(dev)) == new_id);
 }
 
