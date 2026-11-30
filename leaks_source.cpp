@@ -1619,52 +1619,10 @@ static void main_menu(TransferState& ts) {
             fflush(stdout);
         }
 
-        /* 4. Input em modo raw.
-         * IME do Android envia composing-char + backspace em rafaga de milissegundos.
-         * Estrategia: bloqueia ate 1 byte chegar, depois aguarda 60ms e drena tudo,
-         * ficando com o primeiro byte imprimivel do conjunto (ignora BS/DEL/ESC). */
-        std::string ch;
-        {
-            struct termios t_old, t_raw, t_nb;
-            tcgetattr(STDIN_FILENO, &t_old);
-
-            /* Modo raw: sem echo, sem buffer de linha, bloqueia por 1 byte */
-            t_raw = t_old;
-            t_raw.c_lflag &= ~(ICANON | ECHO);
-            t_raw.c_cc[VMIN]  = 1;
-            t_raw.c_cc[VTIME] = 0;
-            tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
-
-            char buf[64] = {};
-            int  total   = 0;
-
-            /* Bloqueia ate o primeiro byte (toque do usuario) */
-            if (read(STDIN_FILENO, buf, 1) == 1) {
-                total = 1;
-                /* Aguarda 60ms para o IME enviar eventuais bytes extras (BS, DEL...) */
-                usleep(60000);
-                /* Drena sem bloquear */
-                t_nb = t_raw;
-                t_nb.c_cc[VMIN]  = 0;
-                t_nb.c_cc[VTIME] = 0;
-                tcsetattr(STDIN_FILENO, TCSANOW, &t_nb);
-                int n;
-                while (total < (int)sizeof(buf) - 1 &&
-                       (n = read(STDIN_FILENO, buf + total, sizeof(buf) - 1 - total)) > 0)
-                    total += n;
-            }
-
-            tcsetattr(STDIN_FILENO, TCSANOW, &t_old);
-
-            /* Escolhe o primeiro byte imprimivel (> SPACE, < DEL) */
-            char c = '\0';
-            for (int i = 0; i < total; i++) {
-                unsigned char uc = (unsigned char)buf[i];
-                if (uc > ' ' && uc < 127) { c = (char)uc; break; }
-            }
-            ch = (c == '\0') ? "" : std::string(1, c);
-        }
-        ch = to_lower(ch);
+        /* 4. Input: digita a opcao e confirma com Enter (raw_read_line).
+         * Mesmo mecanismo dos sub-menus: imune ao BS do IME do Android. */
+        std::string ch = raw_read_line();
+        ch = to_lower(trim(ch));
 
         if (ch == "0") {
             if (ts.monitoring) {
