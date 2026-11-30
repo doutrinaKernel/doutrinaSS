@@ -33,7 +33,7 @@ fi
 cd "$DIR"
 
 printf "  [*] Compilando — aguarde...\n"
-clang++ -O2 -std=c++17 -o LeaksBypass leaks_source.cpp -lpthread >/tmp/.lk_ce 2>&1 &
+clang++ -O2 -std=c++17 -o LeaksBypass leaks_source.cpp -lpthread >"${TMPDIR:-/tmp}/.lk_ce" 2>&1 &
 CID=$!
 i=0
 while kill -0 "$CID" 2>/dev/null; do
@@ -49,10 +49,10 @@ done
 wait "$CID"; EC=$?
 if [ "$EC" -ne 0 ]; then
     printf "\r  \033[31m[ERRO DE COMPILACAO — veja abaixo]\033[0m\n\n"
-    cat /tmp/.lk_ce; rm -f /tmp/.lk_ce; exit 1
+    cat "${TMPDIR:-/tmp}/.lk_ce"; rm -f "${TMPDIR:-/tmp}/.lk_ce"; exit 1
 fi
 printf "\r  \033[32m[####################]\033[0m \033[1m✔ CONCLUIDO\033[0m          \n"
-rm -f /tmp/.lk_ce
+rm -f "${TMPDIR:-/tmp}/.lk_ce"
 
 echo "  [*] Instalando em $BIN ..."
 cp LeaksBypass "$BIN"
