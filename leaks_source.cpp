@@ -818,12 +818,32 @@ static void menu_pair() {
         return;
     }
 
-    std::string pair_cmd = "printf '%s\n' '" + code + "' | adb pair " + ip + ":" + port + " 2>&1";
-    std::string out = exec_cmd(pair_cmd, 30);
-    std::cout << "\n  " << C::dim(out) << "\n";
+    /*
+     * ADB pair: passa o código diretamente como 3º argumento (ADB 29+/Termux).
+     * Evita o bug "protocol fault (couldn't read status message): Success"
+     * causado por stdin piping que quebra o handshake TLS do pareamento.
+     */
+    std::string out;
+    bool paired = false;
 
-    bool paired = str_contains(to_lower(out), "successfully paired") ||
-                  str_contains(to_lower(out), "paired to");
+    /* Método 1: adb pair IP:PORT CODE  (argumento direto — sem stdin) */
+    {
+        std::string cmd = "adb pair " + ip + ":" + port + " " + code + " 2>&1";
+        out = exec_cmd(cmd, 30);
+        paired = str_contains(to_lower(out), "successfully paired") ||
+                 str_contains(to_lower(out), "paired to");
+    }
+
+    /* Método 2: echo pipe (fallback para ADB mais antigo) */
+    if (!paired) {
+        std::string cmd = "echo '" + code + "' | adb pair " + ip + ":" + port + " 2>&1";
+        out = exec_cmd(cmd, 30);
+        paired = str_contains(to_lower(out), "successfully paired") ||
+                 str_contains(to_lower(out), "paired to");
+    }
+
+    if (!out.empty())
+        std::cout << "\n  " << C::dim(trim(out)) << "\n";
 
     if (paired) {
         std::cout << "\n  " << C::bng("✔") << " PAREADO\n";
@@ -846,6 +866,7 @@ static void menu_pair() {
         }
     } else {
         std::cout << "  " << C::rd("✘ PAREAMENTO FALHOU") << "\n";
+        std::cout << "  " << C::dim("Dica: gere um novo codigo no celular remoto e tente novamente.") << "\n";
     }
     std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
 }
