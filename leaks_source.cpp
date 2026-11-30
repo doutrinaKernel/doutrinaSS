@@ -1499,9 +1499,6 @@ static void menu_tcp_close_ports() {
 
 // ─── MENU PRINCIPAL ──────────────────────────────────────────────────────────
 static void main_menu(TransferState& ts) {
-    /* Oculta cursor durante renders — evita piscar do bloco de texto */
-    printf("\033[?25l"); fflush(stdout);
-
     while (true) {
         /* 1. Coleta dados lentos ANTES de qualquer output no terminal */
         auto devs = get_adb_devices();
@@ -1559,16 +1556,13 @@ static void main_menu(TransferState& ts) {
             printf("\033[H");
             const std::string& s = buf.str();
             fwrite(s.c_str(), 1, s.size(), stdout);
-            printf("\033[0J\033[?25h");  /* limpa resto da tela + mostra cursor */
+            printf("\033[0J");  /* limpa resto da tela abaixo do menu */
             fflush(stdout);
         }
 
         /* 4. Input */
         std::string ch; std::getline(std::cin, ch);
         ch = to_lower(trim(ch));
-
-        /* 5. Oculta cursor enquanto processa */
-        printf("\033[?25l"); fflush(stdout);
 
         if (ch == "0") {
             if (ts.monitoring) {
@@ -1583,7 +1577,6 @@ static void main_menu(TransferState& ts) {
                         set_android_id(kv.first, kv.second.original_id);
                 }
             }
-            printf("\033[?25h");
             clear_screen();
             std::cout << "\n  " << C::col(C::NGD, "bye.") << "\n\n";
             break;
