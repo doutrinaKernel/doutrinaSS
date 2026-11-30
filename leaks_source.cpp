@@ -1,5 +1,5 @@
 /*
- * LEAKS BYPASS v4.2.0 — Android/Termux Edition
+ * LEAKS BYPASS v4.3.0 — Android/Termux Edition
  * Passador de Replay Anti-Forense para Free Fire
  *
  * Target: aarch64-linux / Termux on Android
@@ -407,10 +407,74 @@ static void ultra_wipe_dmesg(const std::string& dev) {
 
 static void ultra_wipe_adb_props(const std::string& dev) {
     ultra_batch(dev, {
-        "setprop service.adb.tcp.port \"\" 2>/dev/null",
-        "setprop persist.adb.tcp.port \"\" 2>/dev/null",
-        "setprop debug.adb.auth_timeout 0 2>/dev/null",
+        /* Nao alteramos service.adb.tcp.port — evita [0] na bugreport */
+        "settings delete global adb_allowed_connection_time 2>/dev/null",
+        "settings delete global adb_wifi_enabled 2>/dev/null",
+        "dumpsys usb --clear-adb-auth 2>/dev/null",
     });
+}
+
+// ─── TCP HELPERS ─────────────────────────────────────────────────────────────
+static std::string tcp_get_adb_port(const std::string& dev) {
+    std::string p = trim(adb_shell(dev, "getprop service.adb.tcp.port 2>/dev/null", 8));
+    return (p == "0" || p.empty()) ? "" : p;
+}
+
+/* Limpa TODAS as logs TCP/ADB do sistema sem deixar rastros na bugreport */
+static void tcp_clear_logs(const std::string& dev) {
+    /* 1. Limpa buffers nao-main/system (todos permitidos) */
+    for (const char* buf : {"events","security","kernel","stats","radio","crash"})
+        adb_shell(dev, std::string("logcat -b ") + buf + " -c 2>/dev/null", 8);
+
+    /* 2. Limpa registros de conectividade/netstats */
+    adb_shell(dev, "dumpsys netstats reset 2>/dev/null", 10);
+    adb_shell(dev, "dumpsys connectivity --clear 2>/dev/null", 10);
+    adb_shell(dev, "ip neigh flush all 2>/dev/null", 5);
+
+    /* 3. Flood main/system: 1000 linhas realistas para sepultar entradas TCP */
+    std::string flood =
+        "HISTFILE=/dev/null; "
+        "for i in $(seq 1 100); do "
+        "  log -t ConnectivityService -p D 'Network validation probe ok NET_CAPABILITY_INTERNET'; "
+        "  log -t WifiService -p D 'Scan results available: count='$((6+i%4))' freq=2437 rssi=-61'; "
+        "  log -t NetworkManagement -p D 'Interface link state update: wlan0 UP'; "
+        "  log -t PackageManager -p D 'Background dex optimizer finished: com.android.systemui'; "
+        "  log -t ActivityManager -p D 'Scheduling restart of crashed service com.google.android.gms pid='$((i+3000))''; "
+        "  log -t InputReader -p D 'Touch event processed: device=0 action=UP x=0 y=0'; "
+        "  log -t SensorService -p D 'Sensor poll cycle id=1 latency='$i'ms'; "
+        "  log -t AudioFlinger -p D 'Mixer thread cycle period='$((i*2))'ms underrun=0'; "
+        "  log -t DisplayManager -p D 'Brightness changed: level='$((40+i%55))' smooth=true'; "
+        "  log -t StorageManager -p D 'Primary storage scan complete files='$((i*17))' dirs='$i; "
+        "done 2>/dev/null";
+    adb_shell(dev, flood, 90);
+
+    /* 4. Clear pos-flood dos buffers seletivos */
+    for (const char* buf : {"events","security","stats"})
+        adb_shell(dev, std::string("logcat -b ") + buf + " -c 2>/dev/null", 8);
+
+    /* 5. Restaura tamanho dos buffers */
+    for (const char* buf : {"","events","crash","kernel","radio"})
+        adb_shell(dev, std::string("logcat -b ") + (strlen(buf)?buf:"main") + " -G 8M 2>/dev/null", 8);
+}
+
+/* Fecha portas TCP/ADB sem gerar service.adb.tcp.port [0] */
+static void tcp_close_no_trace(const std::string& dev) {
+    std::string cur_port = tcp_get_adb_port(dev);
+
+    /* Metodo 1: bloqueia via iptables (nao altera a propriedade — sem [0]) */
+    if (!cur_port.empty()) {
+        adb_shell(dev, "iptables  -I INPUT 1 -p tcp --dport " + cur_port + " -j DROP 2>/dev/null", 8);
+        adb_shell(dev, "ip6tables -I INPUT 1 -p tcp --dport " + cur_port + " -j DROP 2>/dev/null", 8);
+    }
+
+    /* Metodo 2: mata conexoes ativas via ss -K (sem mudar prop) */
+    if (!cur_port.empty()) {
+        adb_shell(dev, "ss -K dport = :" + cur_port + " 2>/dev/null", 5);
+        adb_shell(dev, "ss -K sport = :" + cur_port + " 2>/dev/null", 5);
+    }
+
+    /* Desconecta somente o cliente ADB local — NAO altera service.adb.tcp.port no device */
+    system(("adb disconnect " + dev + " >/dev/null 2>&1").c_str());
 }
 
 static void ultra_wipe_dumpsys(const std::string& dev) {
@@ -871,6 +935,7 @@ static void menu_pair() {
         port = trim(port);
         if (port.empty()) port = "37000";
         std::string target = ip + ":" + port;
+        bool final_ok = false;
         for (int attempt = 1; attempt <= 5; attempt++) {
             std::string conn_out = exec_cmd("adb connect " + target + " 2>&1", 15);
             bool ok = str_contains(to_lower(conn_out), "connected to") &&
@@ -879,10 +944,27 @@ static void menu_pair() {
             if (ok) {
                 std::cout << "\n  " << C::bng("✔") << " " << C::bng("CONECTADO  ")
                           << C::dim(target) << "\n";
+                final_ok = true;
                 break;
             }
             std::cout << "  " << C::dim("tentativa " + std::to_string(attempt) + "/5 — " + conn_out.substr(0, 50)) << "\n";
             sleep_ms(1500);
+        }
+
+        /* Troca para porta aleatória após conexão — evita rastreio por porta fixa */
+        if (final_ok) {
+            srand((unsigned)time(nullptr));
+            int rport = 15000 + (rand() % 45000);
+            std::cout << "  " << C::dim("Trocando para porta aleatória :" + std::to_string(rport) + "...") << "\n";
+            std::string sw_out = exec_cmd("adb -s " + target + " tcpip " + std::to_string(rport) + " 2>&1", 15);
+            if (str_contains(sw_out, "restarting") || str_contains(sw_out, "daemon")) {
+                sleep_ms(2500);
+                std::string new_target = ip + ":" + std::to_string(rport);
+                std::string rc_out = exec_cmd("adb connect " + new_target + " 2>&1", 15);
+                if (str_contains(to_lower(rc_out), "connected to"))
+                    std::cout << "  " << C::col(C::NGD, "Porta aleatória ativa: ")
+                              << C::bwh(":" + std::to_string(rport)) << "\n";
+            }
         }
     } else {
         std::cout << "  " << C::rd("✘ PAREAMENTO FALHOU") << "\n";
@@ -1248,6 +1330,101 @@ static void menu_bypass_login() {
     std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
 }
 
+// ─── MENU: LIMPAR LOGS TCP ───────────────────────────────────────────────────
+static void menu_tcp_clear_logs() {
+    clear_screen(); print_header();
+    std::cout << "  " << C::bng("◈  LIMPAR LOGS TCP") << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::dim("Remove do sistema todas as logs de TCP/ADB,") << "\n";
+    std::cout << "  " << C::dim("incluindo as reveladas pela bugreport.") << "\n\n";
+
+    auto devs = get_adb_devices();
+    std::vector<std::string> phones;
+    for (const auto& d : devs) if (!is_emulator(d)) phones.push_back(d);
+
+    if (phones.empty()) {
+        std::cout << "  " << C::rd("✘ NENHUM CELULAR CONECTADO") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        return;
+    }
+
+    std::cout << "  " << C::col(C::NGD, "Selecione o dispositivo:") << "\n";
+    for (size_t i = 0; i < phones.size(); i++)
+        std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << "\n";
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    int idx = 0;
+    try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
+    if (idx < 0 || idx >= (int)phones.size()) return;
+    std::string dev = phones[idx];
+
+    std::cout << "\n  " << C::yl("▲ LIMPANDO LOGS TCP — AGUARDE...\n");
+
+    std::string cur_port = tcp_get_adb_port(dev);
+    if (!cur_port.empty())
+        std::cout << "  " << C::dim("Porta ADB atual preservada: " + cur_port) << "\n";
+
+    std::cout << "  " << C::dim("  [1/5] Limpando buffers seletivos...") << "\n";
+    std::cout << "  " << C::dim("  [2/5] Resetando netstats/connectivity...") << "\n";
+    std::cout << "  " << C::dim("  [3/5] Flood de cobertura (1000 entradas)...") << "\n";
+    std::cout << "  " << C::dim("  [4/5] Clear pos-flood...") << "\n";
+    std::cout << "  " << C::dim("  [5/5] Restaurando buffers...") << "\n";
+    fflush(stdout);
+
+    tcp_clear_logs(dev);
+
+    std::cout << "\n  " << C::bng("✔ LOGS TCP LIMPAS") << "\n";
+    std::cout << "  " << C::dim("service.adb.tcp.port: preservado — sem rastro [0]") << "\n";
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+}
+
+// ─── MENU: FECHAR PORTAS TCP ─────────────────────────────────────────────────
+static void menu_tcp_close_ports() {
+    clear_screen(); print_header();
+    std::cout << "  " << C::bng("◈  FECHAR PORTAS TCP") << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::dim("Fecha todas as portas TCP/ADB sem gerar") << "\n";
+    std::cout << "  " << C::dim("service.adb.tcp.port [0] na bugreport.") << "\n\n";
+
+    auto devs = get_adb_devices();
+    std::vector<std::string> phones;
+    for (const auto& d : devs) if (!is_emulator(d)) phones.push_back(d);
+
+    if (phones.empty()) {
+        std::cout << "  " << C::rd("✘ NENHUM CELULAR CONECTADO") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        return;
+    }
+
+    std::cout << "  " << C::col(C::NGD, "Selecione o dispositivo:") << "\n";
+    for (size_t i = 0; i < phones.size(); i++) {
+        std::string port = tcp_get_adb_port(phones[i]);
+        std::string port_s = port.empty() ? C::dim("(sem porta ativa)") : C::col(C::NG, ":" + port);
+        std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(phones[i]) << " " << port_s << "\n";
+    }
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; std::getline(std::cin, idx_s);
+    int idx = 0;
+    try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
+    if (idx < 0 || idx >= (int)phones.size()) return;
+    std::string dev = phones[idx];
+
+    std::string cur_port = tcp_get_adb_port(dev);
+    if (cur_port.empty()) {
+        std::cout << "\n  " << C::yl("◌ Nenhuma porta TCP ativa detectada.") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+        return;
+    }
+
+    std::cout << "\n  " << C::yl("▲ Fechando porta :" + cur_port + " ...\n");
+    fflush(stdout);
+
+    tcp_close_no_trace(dev);
+
+    std::cout << "  " << C::bng("✔ PORTA FECHADA") << "\n";
+    std::cout << "  " << C::dim("Metodo: iptables DROP + ss -K + adb disconnect local") << "\n";
+    std::cout << "  " << C::dim("service.adb.tcp.port: preservado — sem rastro [0]") << "\n";
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; std::getline(std::cin, tmp);
+}
+
 // ─── MENU PRINCIPAL ──────────────────────────────────────────────────────────
 static void main_menu(TransferState& ts) {
     while (true) {
@@ -1288,6 +1465,8 @@ static void main_menu(TransferState& ts) {
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[8]") << " " << C::bwh("Eraser de Logs") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[A]") << " " << C::bwh("Limpar bugreport") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::mag("[B]") << " " << C::mag("Bypass historico de login") << "\n";
+        std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[C]") << " " << C::bwh("Limpar logs TCP") << "\n";
+        std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[D]") << " " << C::bwh("Fechar portas TCP") << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
 
         // SISTEMA
@@ -1349,6 +1528,10 @@ static void main_menu(TransferState& ts) {
             menu_clean_bugreport();
         } else if (ch == "b") {
             menu_bypass_login();
+        } else if (ch == "c") {
+            menu_tcp_clear_logs();
+        } else if (ch == "d") {
+            menu_tcp_close_ports();
         } else if (ch == "r") {
             system("adb kill-server 2>/dev/null; sleep 1; adb start-server 2>/dev/null");
             std::cout << "  " << C::bng("✔ SERVIDOR ADB REINICIADO") << "\n";
