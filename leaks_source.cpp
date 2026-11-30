@@ -155,30 +155,28 @@ static void clear_screen() {
 
 static void print_header() {
     std::cout << "\n";
-    std::cout << "  " << C::bng("██╗     ███████╗ █████╗ ██╗  ██╗███████╗") << "\n";
-    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██║     ██╔════╝██╔══██╗██║ ██╔╝██╔════╝")) << "\n";
-    std::cout << "  " << C::bng("██║     █████╗  ███████║█████╔╝ ███████╗") << "\n";
-    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██║     ██╔══╝  ██╔══██║██╔═██╗ ╚════██║")) << "\n";
-    std::cout << "  " << C::bng("███████╗███████╗██║  ██║██║  ██╗███████║") << "\n";
-    std::cout << "  " << C::col(C::NGX, "╚══════╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝") << "\n";
-    std::cout << "  " << C::bng("██████╗ ██╗   ██╗██████╗  █████╗ ███████╗███████╗") << "\n";
-    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██╔══██╗╚██╗ ██╔╝██╔══██╗██╔══██╗██╔════╝██╔════╝")) << "\n";
-    std::cout << "  " << C::bng("██████╔╝ ╚████╔╝ ██████╔╝███████║███████╗███████╗") << "\n";
-    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██╔══██╗  ╚██╔╝  ██╔═══╝ ██╔══██║╚════██║╚════██║")) << "\n";
-    std::cout << "  " << C::bng("██████╔╝   ██║   ██║     ██║  ██║███████║███████║") << "\n";
-    std::cout << "  " << C::col(C::NGX, "╚═════╝    ╚═╝   ╚═╝     ╚═╝  ╚═╝╚══════╝╚══════╝") << "\n";
+    std::cout << "  " << C::col(C::NGX, "╔══════════════════════════════════════╗") << "\n";
+    std::cout << "  " << C::col(C::NGX, "║") << "     "
+              << C::bng("L E A K S")
+              << "   " << C::col(C::NGX, "·") << "   "
+              << C::bng("B Y P A S S")
+              << "      " << C::col(C::NGX, "║") << "\n";
+    std::cout << "  " << C::col(C::NGX, "║") << "      "
+              << C::dim("PASSADOR DE REPLAY  v4.4.0")
+              << "      " << C::col(C::NGX, "║") << "\n";
+    std::cout << "  " << C::col(C::NGX, "╚══════════════════════════════════════╝") << "\n";
     std::cout << "\n";
 }
 
 static void print_footer() {
     std::cout << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(52, '-')) << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n";
     std::cout << "  " << C::dim("by ") << C::bng("doutrinaking")
               << C::col(C::NGX, " · ") << C::bng("nathan")
               << C::col(C::NGX, " · ") << C::bng("chapolin")
               << C::col(C::NGX, "   ") << C::dim("v4.4.0") << "\n";
     std::cout << "  " << C::col(C::NGD, "discord.gg/leaksclient") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(52, '-')) << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n";
 }
 
 // ─── ADB DEVICE MANAGEMENT ──────────────────────────────────────────────────
@@ -665,7 +663,7 @@ static void print_status_bar(const std::vector<std::string>& devs,
         ? C::col(C::B, C::col(C::MAG, "● " + std::to_string(bypass_active_count) + " ATIVO(S)"))
         : C::col(C::DIM, "○ off");
 
-    std::cout << "  " << C::col(C::GR2, "╭" + std::string(50, '-') + "╮") << "\n";
+    std::cout << "  " << C::col(C::GR2, "╭" + std::string(38, '-') + "╮") << "\n";
     std::cout << "  " << C::col(C::GR2, "│") << "  "
               << C::col(C::NGD, "ADB") << "  " << adb_lbl << "\n";
     std::cout << "  " << C::col(C::GR2, "│") << "  "
@@ -673,7 +671,7 @@ static void print_status_bar(const std::vector<std::string>& devs,
               << C::col(C::NGD, "FF") << " " << ff_lbl << "\n";
     std::cout << "  " << C::col(C::GR2, "│") << "  "
               << C::col(C::MAG, "BYPASS HIST") << " " << bypass_lbl << "\n";
-    std::cout << "  " << C::col(C::GR2, "╰" + std::string(50, '-') + "╯") << "\n\n";
+    std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n\n";
 }
 
 // ─── JSON HELPERS ────────────────────────────────────────────────────────────
@@ -961,7 +959,7 @@ static void monitor_loop(TransferState& ts_state) {
 static void menu_pair() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  PAREAR DISPOSITIVO") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     std::string ip, port, code;
     std::cout << "  " << C::col(C::NGD, "IP") << "  › "; std::getline(std::cin, ip);  ip = trim(ip);
@@ -1049,7 +1047,7 @@ static void menu_pair() {
 static void menu_list_devices() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  DISPOSITIVOS CONECTADOS") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
     auto devs = get_adb_devices();
     if (devs.empty())
         std::cout << "  " << C::rd("✘ NENHUM DISPOSITIVO DETECTADO") << "\n";
@@ -1066,7 +1064,7 @@ static void menu_list_devices() {
 static void menu_pass_replay(TransferState& ts) {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  PASSAR REPLAY") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     auto devs = get_adb_devices();
     if (devs.size() < 2) {
@@ -1135,7 +1133,7 @@ static void menu_pass_replay(TransferState& ts) {
 static void menu_nuclear_bypass() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  ERASER DE LOGS") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     auto devs = get_adb_devices();
     std::vector<std::string> phones;
@@ -1203,7 +1201,7 @@ static void menu_nuclear_bypass() {
 static void menu_ff_version(TransferState& ts) {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  VERSAO DO FREE FIRE") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
     std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[1]") << "  " << C::bwh("Free Fire Normal") << "  " << C::dim("com.dts.freefireth") << "\n";
     std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[2]") << "  " << C::bwh("Free Fire MAX   ") << "  " << C::dim("com.dts.freefiremax") << "\n";
     std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[3]") << "  " << C::bwh("Origem != Destino") << "  " << C::dim("cross-version") << "\n";
@@ -1261,7 +1259,7 @@ static void menu_hide_dev(const std::vector<std::string>& phones) {
 static void menu_clean_bugreport() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  LIMPAR BUGREPORT") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     auto devs = get_adb_devices();
     if (devs.empty()) {
@@ -1329,7 +1327,7 @@ static void menu_clean_bugreport() {
 static void menu_bypass_login() {
     clear_screen(); print_header();
     std::cout << "  " << C::mag("◈  BYPASS HISTORICO DE LOGIN") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     std::cout << "  " << C::bwh("Como funciona:") << "\n";
     std::cout << "  " << C::dim("  O device SOURCE joga a partida, mas o FreeFire") << "\n";
@@ -1347,14 +1345,14 @@ static void menu_bypass_login() {
         return;
     }
 
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n";
     for (size_t i = 0; i < phones.size(); i++) {
         bool bp = bypass_login_is_active(phones[i]);
         std::string st = bp ? C::mag("[BYPASS ATIVO]") : C::col(C::DIM, "[off]");
         std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]")
                   << " " << C::bwh(phones[i]) << "  " << st << "\n";
     }
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
     std::cout << "  " << C::col(C::B, "[1]") << " " << C::bwh("ATIVAR bypass") << C::dim(" (escolhe source e target)") << "\n";
     std::cout << "  " << C::col(C::B, "[2]") << " " << C::bwh("DESATIVAR bypass") << C::dim(" (restaura Android ID do source)") << "\n";
@@ -1406,7 +1404,7 @@ static void menu_bypass_login() {
 static void menu_tcp_clear_logs() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  LIMPAR LOGS TCP") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
     std::cout << "  " << C::dim("Remove do sistema todas as logs de TCP/ADB,") << "\n";
     std::cout << "  " << C::dim("incluindo as reveladas pela bugreport.") << "\n\n";
 
@@ -1453,7 +1451,7 @@ static void menu_tcp_clear_logs() {
 static void menu_tcp_close_ports() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  FECHAR PORTAS TCP") << "\n";
-    std::cout << "  " << C::col(C::NGX, std::string(44, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
     std::cout << "  " << C::dim("Fecha todas as portas TCP/ADB sem gerar") << "\n";
     std::cout << "  " << C::dim("service.adb.tcp.port [0] na bugreport.") << "\n\n";
 
@@ -1524,18 +1522,18 @@ static void main_menu(TransferState& ts) {
         print_header();
         print_status_bar(devs, ts.monitoring, ts.origin_ff, ts.dest_ff);
 
-        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("CONEXAO") << C::col(C::GR2, " " + std::string(42, '-') + "╮") << "\n";
+        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("CONEXAO") << C::col(C::GR2, " " + std::string(28, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[1]") << " " << C::bwh("Parear dispositivo") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[2]") << " " << C::bwh("Listar dispositivos") << "\n";
-        std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
+        std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n\n";
 
-        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("PASSAR REPLAY") << C::col(C::GR2, " " + std::string(36, '-') + "╮") << "\n";
+        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("PASSAR REPLAY") << C::col(C::GR2, " " + std::string(22, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[3]") << " " << C::bwh("Passar replay") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[4]") << " " << mon_lbl << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[5]") << " " << C::bwh("Versao FF:") << " " << C::col(C::NG, ff_ver) << "\n";
-        std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
+        std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n\n";
 
-        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("BYPASS") << C::col(C::GR2, " " + std::string(44, '-') + "╮") << "\n";
+        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("BYPASS") << C::col(C::GR2, " " + std::string(29, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[6]") << " " << C::bwh("Bypass Wi-Fi debug") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[7]") << " " << C::bwh("Ocultar opcoes desenvolvedor") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[8]") << " " << C::bwh("Eraser de Logs") << "\n";
@@ -1543,12 +1541,12 @@ static void main_menu(TransferState& ts) {
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::mag("[B]") << " " << C::mag("Bypass historico de login") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[C]") << " " << C::bwh("Limpar logs TCP") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[D]") << " " << C::bwh("Fechar portas TCP") << "\n";
-        std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n\n";
+        std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n\n";
 
-        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("SISTEMA") << C::col(C::GR2, " " + std::string(43, '-') + "╮") << "\n";
+        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("SISTEMA") << C::col(C::GR2, " " + std::string(28, '-') + "╮") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[R]") << " " << C::bwh("Reiniciar servidor ADB") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::dim("[0]") << " " << C::dim("Sair") << "\n";
-        std::cout << "  " << C::col(C::GR2, "╰" + std::string(52, '-') + "╯") << "\n";
+        std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n";
 
         print_footer();
         std::cout << "\n  " << C::col(C::NG, "›") << " ";
