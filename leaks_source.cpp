@@ -155,16 +155,18 @@ static void clear_screen() {
 
 static void print_header() {
     std::cout << "\n";
-    std::cout << "  " << C::col(C::NGX, "╔══════════════════════════════════════╗") << "\n";
-    std::cout << "  " << C::col(C::NGX, "║") << "     "
-              << C::bng("L E A K S")
-              << "   " << C::col(C::NGX, "·") << "   "
-              << C::bng("B Y P A S S")
-              << "      " << C::col(C::NGX, "║") << "\n";
-    std::cout << "  " << C::col(C::NGX, "║") << "      "
-              << C::dim("PASSADOR DE REPLAY  v4.4.0")
-              << "      " << C::col(C::NGX, "║") << "\n";
-    std::cout << "  " << C::col(C::NGX, "╚══════════════════════════════════════╝") << "\n";
+    std::cout << "  " << C::bng("██╗     ███████╗ █████╗ ██╗  ██╗███████╗") << "\n";
+    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██║     ██╔════╝██╔══██╗██║ ██╔╝██╔════╝")) << "\n";
+    std::cout << "  " << C::bng("██║     █████╗  ███████║█████╔╝ ███████╗") << "\n";
+    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██║     ██╔══╝  ██╔══██║██╔═██╗ ╚════██║")) << "\n";
+    std::cout << "  " << C::bng("███████╗███████╗██║  ██║██║  ██╗███████║") << "\n";
+    std::cout << "  " << C::col(C::NGX, "╚══════╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝") << "\n";
+    std::cout << "  " << C::bng("██████╗ ██╗   ██╗██████╗  █████╗ ███████╗███████╗") << "\n";
+    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██╔══██╗╚██╗ ██╔╝██╔══██╗██╔══██╗██╔════╝██╔════╝")) << "\n";
+    std::cout << "  " << C::bng("██████╔╝ ╚████╔╝ ██████╔╝███████║███████╗███████╗") << "\n";
+    std::cout << "  " << C::col(C::B, C::col(C::NGD, "██╔══██╗  ╚██╔╝  ██╔═══╝ ██╔══██║╚════██║╚════██║")) << "\n";
+    std::cout << "  " << C::bng("██████╔╝   ██║   ██║     ██║  ██║███████║███████║") << "\n";
+    std::cout << "  " << C::col(C::NGX, "╚═════╝    ╚═╝   ╚═╝     ╚═╝  ╚═╝╚══════╝╚══════╝") << "\n";
     std::cout << "\n";
 }
 
@@ -1497,10 +1499,6 @@ static void menu_tcp_close_ports() {
 
 // ─── MENU PRINCIPAL ──────────────────────────────────────────────────────────
 static void main_menu(TransferState& ts) {
-    /* Entra no modo tela alternativa — tela limpa, sem scrollback (como vim/htop) */
-    printf("\033[?1049h\033[H");
-    fflush(stdout);
-
     while (true) {
         /* 1. Coleta dados lentos ANTES de qualquer output no terminal */
         auto devs = get_adb_devices();
@@ -1562,35 +1560,50 @@ static void main_menu(TransferState& ts) {
             fflush(stdout);
         }
 
-        /* 4. Input em modo raw — um toque = uma tecla, sem IME do Android interferindo.
-         * Em cooked mode o IME envia o char + delete imediatamente (composing state),
-         * apagando a tecla. Raw mode lê bytes diretos sem passar pelo IME. */
+        /* 4. Input em modo raw.
+         * IME do Android envia composing-char + backspace em rafaga de milissegundos.
+         * Estrategia: bloqueia ate 1 byte chegar, depois aguarda 60ms e drena tudo,
+         * ficando com o primeiro byte imprimivel do conjunto (ignora BS/DEL/ESC). */
         std::string ch;
         {
-            struct termios t_old, t_raw;
+            struct termios t_old, t_raw, t_nb;
             tcgetattr(STDIN_FILENO, &t_old);
+
+            /* Modo raw: sem echo, sem buffer de linha, bloqueia por 1 byte */
             t_raw = t_old;
             t_raw.c_lflag &= ~(ICANON | ECHO);
             t_raw.c_cc[VMIN]  = 1;
             t_raw.c_cc[VTIME] = 0;
             tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
 
-            char c = '\0';
-            if (read(STDIN_FILENO, &c, 1) != 1) c = '\0';
+            char buf[64] = {};
+            int  total   = 0;
 
-            /* Drena bytes extras de sequencias de escape (teclas de seta, etc) */
-            if (c == '\033') {
-                struct termios t_drain = t_raw;
-                t_drain.c_cc[VMIN]  = 0;
-                t_drain.c_cc[VTIME] = 1;   /* 0.1s timeout */
-                tcsetattr(STDIN_FILENO, TCSANOW, &t_drain);
-                char tmp[16];
-                while (read(STDIN_FILENO, tmp, sizeof(tmp)) > 0) {}
-                c = '\0';
+            /* Bloqueia ate o primeiro byte (toque do usuario) */
+            if (read(STDIN_FILENO, buf, 1) == 1) {
+                total = 1;
+                /* Aguarda 60ms para o IME enviar eventuais bytes extras (BS, DEL...) */
+                usleep(60000);
+                /* Drena sem bloquear */
+                t_nb = t_raw;
+                t_nb.c_cc[VMIN]  = 0;
+                t_nb.c_cc[VTIME] = 0;
+                tcsetattr(STDIN_FILENO, TCSANOW, &t_nb);
+                int n;
+                while (total < (int)sizeof(buf) - 1 &&
+                       (n = read(STDIN_FILENO, buf + total, sizeof(buf) - 1 - total)) > 0)
+                    total += n;
             }
 
             tcsetattr(STDIN_FILENO, TCSANOW, &t_old);
-            ch = (c == '\0' || c == '\n' || c == '\r') ? "" : std::string(1, c);
+
+            /* Escolhe o primeiro byte imprimivel (> SPACE, < DEL) */
+            char c = '\0';
+            for (int i = 0; i < total; i++) {
+                unsigned char uc = (unsigned char)buf[i];
+                if (uc > ' ' && uc < 127) { c = (char)uc; break; }
+            }
+            ch = (c == '\0') ? "" : std::string(1, c);
         }
         ch = to_lower(ch);
 
@@ -1607,9 +1620,6 @@ static void main_menu(TransferState& ts) {
                         set_android_id(kv.first, kv.second.original_id);
                 }
             }
-            /* Sai da tela alternativa antes de restaurar terminal */
-            printf("\033[?1049l");
-            fflush(stdout);
             clear_screen();
             std::cout << "\n  " << C::col(C::NGD, "bye.") << "\n\n";
             break;
