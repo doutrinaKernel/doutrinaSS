@@ -958,37 +958,38 @@ static void monitor_loop(TransferState& ts_state) {
 }
 
 // ─── INPUT RAW (imune ao IME do Android) ─────────────────────────────────────
-/* Em modo cooked o IME envia char + BS imediatamente, apagando o echo.
- * raw_read_line() lê byte a byte com drain de 50ms, ecoando manualmente.
- * Substitui todos os raw_getline( ...) nos sub-menus. */
+/* Estrategia: raw mode apenas durante a leitura de UM byte (60ms drain).
+ * Apos cada byte, o terminal volta ao modo cooked — evita que o Termux
+ * desative o teclado por ficar em raw mode por muito tempo.
+ * Acumula chars ate Enter (confirmacao). */
 static std::string raw_read_line() {
-    struct termios t_old, t_raw, t_nb;
-    tcgetattr(STDIN_FILENO, &t_old);
-    t_raw = t_old;
-    t_raw.c_lflag &= ~(ICANON | ECHO);
-    t_raw.c_cc[VMIN]  = 1;
-    t_raw.c_cc[VTIME] = 0;
-    tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
-
     std::string result;
     for (;;) {
+        /* Raw mode por um unico ciclo de leitura — igual ao que funcionava antes */
+        struct termios t_old, t_raw, t_nb;
+        tcgetattr(STDIN_FILENO, &t_old);
+        t_raw = t_old;
+        t_raw.c_lflag &= ~(ICANON | ECHO);
+        t_raw.c_cc[VMIN]  = 1;
+        t_raw.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
+
         char rbuf[64] = {};
         int  total    = 0;
-
-        if (read(STDIN_FILENO, rbuf, 1) != 1) break;
-        total = 1;
-
-        /* Drena 50ms para capturar o BS do IME antes de processar */
-        usleep(50000);
-        t_nb = t_raw;
-        t_nb.c_cc[VMIN]  = 0;
-        t_nb.c_cc[VTIME] = 0;
-        tcsetattr(STDIN_FILENO, TCSANOW, &t_nb);
-        int n;
-        while (total < (int)sizeof(rbuf) - 1 &&
-               (n = read(STDIN_FILENO, rbuf + total, sizeof(rbuf) - 1 - total)) > 0)
-            total += n;
-        tcsetattr(STDIN_FILENO, TCSANOW, &t_raw);
+        if (read(STDIN_FILENO, rbuf, 1) == 1) {
+            total = 1;
+            usleep(60000);
+            t_nb = t_raw;
+            t_nb.c_cc[VMIN]  = 0;
+            t_nb.c_cc[VTIME] = 0;
+            tcsetattr(STDIN_FILENO, TCSANOW, &t_nb);
+            int n;
+            while (total < (int)sizeof(rbuf) - 1 &&
+                   (n = read(STDIN_FILENO, rbuf + total, sizeof(rbuf) - 1 - total)) > 0)
+                total += n;
+        }
+        /* Restaura modo cooked IMEDIATAMENTE apos cada byte — teclado permanece ativo */
+        tcsetattr(STDIN_FILENO, TCSANOW, &t_old);
 
         bool got_enter = false;
         bool got_bs    = false;
@@ -1000,7 +1001,7 @@ static std::string raw_read_line() {
             if (uc > ' ' && uc < 127)     { got_c = (char)uc; break; }
         }
 
-        if (got_enter) break;
+        if (got_enter || total == 0) break;
         if (got_bs && !result.empty()) {
             result.pop_back();
             write(STDOUT_FILENO, "\x08 \x08", 3);
@@ -1009,9 +1010,7 @@ static std::string raw_read_line() {
             write(STDOUT_FILENO, &got_c, 1);
         }
     }
-
     write(STDOUT_FILENO, "\n", 1);
-    tcsetattr(STDIN_FILENO, TCSANOW, &t_old);
     return result;
 }
 static void raw_getline(std::string& out) { out = raw_read_line(); }
