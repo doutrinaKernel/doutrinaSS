@@ -957,18 +957,6 @@ static void menu_pair() {
         out = exec_cmd(cmd, 35);
         paired = str_contains(to_lower(out),"successfully paired") || str_contains(to_lower(out),"paired to");
     }
-    // Tentativa 2: stdin via arquivo temporário (evita corrupção do handshake TLS)
-    if (!paired) {
-        char tmp_path[MAX_PATH] = {};
-        GetTempPathA(MAX_PATH, tmp_path);
-        std::string code_file = std::string(tmp_path) + "adb_pair_code.tmp";
-        { std::ofstream f(code_file); if (f) f << code << "\n"; }
-        std::string cmd = "\"" + g_adb_exe + "\" pair " + ip + ":" + pair_port + " <\"" + code_file + "\" 2>&1";
-        out = exec_cmd(cmd, 35);
-        paired = str_contains(to_lower(out),"successfully paired") || str_contains(to_lower(out),"paired to");
-        DeleteFileA(code_file.c_str());
-    }
-
     if (!out.empty()) std::cout << "  " << C::dim(trim(out)) << "\n";
 
     if (paired) {
