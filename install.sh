@@ -1,2 +1,104 @@
-#!/data/data/com.termux/files/usr/bin/bash
-eval "$(printf '%s' 'IyEvZGF0YS9kYXRhL2NvbS50ZXJtdXgvZmlsZXMvdXNyL2Jpbi9iYXNoCiMgTEVBS1MgQllQQVNTIOKAlCBJbnN0YWxhZG9yIFRlcm11eAojIFVzbzogYmFzaCBpbnN0YWxsLnNoCgpSRVBPPSJodHRwczovL2dpdGh1Yi5jb20vZG91dHJpbmFLZXJuZWwvZG91dHJpbmFTUy5naXQiCkJSQU5DSD0iY2xhdWRlL3dpbjMyLWV4ZWN1dGFibGUtcmNwNDB0IgpESVI9IiRIT01FLy5sZWFrcyIKQklOPSIkUFJFRklYL2Jpbi9MZWFrc0J5cGFzcyIKQ0U9IiRESVIvLmxrX2NlIgoKZWNobyAiIgplY2hvICIgIOKVlOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVkOKVlyIKZWNobyAiICDilZEgICAgICAgTEVBS1MgQllQQVNTIOKAlCBJTlNUQUxBRE9SICAgICAgICAgIOKVkSIKZWNobyAiICDilZrilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZDilZ0iCmVjaG8gIiIKCiMgRGVwZW5kw6puY2lhcwplY2hvICIgIFsqXSBJbnN0YWxhbmRvIGRlcGVuZMOqbmNpYXMuLi4iCnBrZyBpbnN0YWxsIC15IGdpdCBjbGFuZyA+L2Rldi9udWxsIDI+JjEgfHwgdHJ1ZQoKIyBDbG9uYQplY2hvICIgIFsqXSBDbG9uYW5kbyByZXBvc2l0w7NyaW8uLi4iCnJtIC1yZiAiJERJUiIKCmlmIFsgLW4gIiQxIiBdOyB0aGVuCiAgICBnaXQgY2xvbmUgLS1kZXB0aCAxIC0tYnJhbmNoICIkQlJBTkNIIiAiaHR0cHM6Ly8kezF9QGdpdGh1Yi5jb20vZG91dHJpbmFLZXJuZWwvZG91dHJpbmFTUy5naXQiICIkRElSIgplbHNlCiAgICBnaXQgY2xvbmUgLS1kZXB0aCAxIC0tYnJhbmNoICIkQlJBTkNIIiAiJFJFUE8iICIkRElSIgpmaQoKY2QgIiRESVIiCgpwcmludGYgIiAgWypdIENvbXBpbGFuZG8g4oCUIGFndWFyZGUuLi5cbiIKY2xhbmcrKyAtTzIgLXN0ZD1jKysxNyAtbyBMZWFrc0J5cGFzcyBsZWFrc19zb3VyY2UuY3BwIC1scHRocmVhZCA+IiRDRSIgMj4mMSAmCkNJRD0kIQppPTAKd2hpbGUga2lsbCAtMCAiJENJRCIgMj4vZGV2L251bGw7IGRvCiAgICBjYXNlICQoKGkgJSA0KSkgaW4KICAgICAgICAwKSBTUD0ifCIgOzsgMSkgU1A9Ii8iIDs7IDIpIFNQPSItIiA7OyAqKSBTUD0iXFxcXCIgOzsKICAgIGVzYWMKICAgIHA9JCgoaSAlIDIwICsgMSkpCiAgICBCQVI9IiQocHJpbnRmICclLTIwcycgIiQocHJpbnRmICcjJS4wcycgJChzZXEgMSAkcCkpIiB8IHRyICcgJyAnLicpIgogICAgcHJpbnRmICJcciAgXDAzM1szMm1bJXNdXDAzM1swbSBcMDMzWzFtJXNcMDMzWzBtIiAiJEJBUiIgIiRTUCIKICAgIHNsZWVwIDAuMjUKICAgIGk9JCgoaSArIDEpKQpkb25lCndhaXQgIiRDSUQiOyBFQz0kPwppZiBbICIkRUMiIC1uZSAwIF07IHRoZW4KICAgIHByaW50ZiAiXHIgIFwwMzNbMzFtW0VSUk8gREUgQ09NUElMQUNBTyDigJQgdmVqYSBhYmFpeG9dXDAzM1swbVxuXG4iCiAgICBjYXQgIiRDRSI7IHJtIC1mICIkQ0UiOyBleGl0IDEKZmkKcHJpbnRmICJcciAgXDAzM1szMm1bIyMjIyMjIyMjIyMjIyMjIyMjIyNdXDAzM1swbSBcMDMzWzFt4pyUIENPTkNMVUlET1wwMzNbMG0gICAgICAgICAgXG4iCnJtIC1mICIkQ0UiCgplY2hvICIgIFsqXSBJbnN0YWxhbmRvIGVtICRCSU4gLi4uIgpjcCBMZWFrc0J5cGFzcyAiJEJJTiIKY2htb2QgK3ggIiRCSU4iCgpjZCAiJEhPTUUiCnJtIC1yZiAiJERJUiIKCmVjaG8gIiIKZWNobyAiICBb4pyUXSBJbnN0YWxhY2FvIGNvbmNsdWlkYSEiCmVjaG8gIiAgWy0+XSBFeGVjdXRlOiBMZWFrc0J5cGFzcyIKZWNobyAiIgoKZXhlYyAiJEJJTiIK' | base64 -d)"
+#!/usr/bin/env bash
+# LeaksBypass — instalador Android/Termux
+set -e
+
+NG='\033[38;2;0;255;80m'
+NGD='\033[38;2;0;200;60m'
+NGX='\033[38;2;0;140;40m'
+DIM='\033[2m'
+B='\033[1m'
+RD='\033[38;2;255;80;80m'
+YL='\033[38;2;200;255;100m'
+R='\033[0m'
+
+clear
+printf "${B}${NG}"
+cat << 'EOF'
+  ██╗     ███████╗ █████╗ ██╗  ██╗███████╗
+  ██║     ██╔════╝██╔══██╗██║ ██╔╝██╔════╝
+  ██║     █████╗  ███████║█████╔╝ ███████╗
+  ██║     ██╔══╝  ██╔══██║██╔═██╗ ╚════██║
+  ███████╗███████╗██║  ██║██║  ██╗███████║
+  ╚══════╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝
+EOF
+printf "${R}"
+printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n"
+printf "  ${DIM}Passador de Replay Anti-Forense — Android${R}\n"
+printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n\n"
+
+printf "  ${B}${NG}◈  LEAKS — COMPILADOR${R}\n\n"
+
+# ── dependências ──────────────────────────────────────────────────────────────
+need_pkg() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+printf "  ${DIM}Verificando dependências...${R}\n"
+
+if ! need_pkg clang++; then
+    printf "  ${YL}⚙  Instalando clang (Termux)...${R}\n"
+    pkg install -y clang 2>/dev/null || apt-get install -y clang 2>/dev/null || {
+        printf "  ${RD}✘ Nao foi possivel instalar clang. Instale manualmente: pkg install clang${R}\n"
+        exit 1
+    }
+fi
+
+if ! need_pkg curl && ! need_pkg wget; then
+    pkg install -y curl 2>/dev/null || apt-get install -y curl 2>/dev/null
+fi
+
+# ── download da source ────────────────────────────────────────────────────────
+SRC="leaks_source.cpp"
+URL="https://raw.githubusercontent.com/doutrinaKernel/doutrinaSS/claude/win32-executable-rcp40t/leaks_source.cpp"
+
+printf "  ${DIM}Baixando source...${R}\n"
+if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$URL" -o "$SRC" 2>/dev/null
+else
+    wget -qO "$SRC" "$URL" 2>/dev/null
+fi
+
+if [ ! -f "$SRC" ] || [ ! -s "$SRC" ]; then
+    printf "  ${RD}✘ Falha ao baixar source. Verifique a conexao.${R}\n"
+    exit 1
+fi
+
+printf "  ${NG}✔  Source obtida${R}\n\n"
+
+# ── compilação ────────────────────────────────────────────────────────────────
+printf "  ${B}${NGD}Compilando... aguarde${R}\n\n"
+
+# barra de progresso animada
+_bar() {
+    local spin=('▰▱▱▱▱▱▱▱▱▱' '▰▰▱▱▱▱▱▱▱▱' '▰▰▰▱▱▱▱▱▱▱' \
+                '▰▰▰▰▱▱▱▱▱▱' '▰▰▰▰▰▱▱▱▱▱' '▰▰▰▰▰▰▱▱▱▱' \
+                '▰▰▰▰▰▰▰▱▱▱' '▰▰▰▰▰▰▰▰▱▱' '▰▰▰▰▰▰▰▰▰▱' '▰▰▰▰▰▰▰▰▰▰')
+    local i=0
+    while kill -0 "$1" 2>/dev/null; do
+        printf "\r  ${NG}${spin[$i]}${R}  ${DIM}compilando...${R}"
+        i=$(( (i+1) % 10 ))
+        sleep 0.18
+    done
+    printf "\r  ${NG}▰▰▰▰▰▰▰▰▰▰${R}  ${DIM}compilando...${R}\n\n"
+}
+
+clang++ -O2 -std=c++17 -o LeaksBypass "$SRC" -lpthread 2>/tmp/_lb_err &
+CPID=$!
+_bar $CPID
+wait $CPID
+STATUS=$?
+
+if [ $STATUS -ne 0 ]; then
+    printf "  ${RD}✘ Erro de compilacao:${R}\n"
+    cat /tmp/_lb_err
+    exit 1
+fi
+
+rm -f /tmp/_lb_err "$SRC"
+
+printf "  ${B}${NG}✔  Compilado com sucesso${R}\n"
+printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n\n"
+printf "  ${DIM}Iniciando LeaksBypass...${R}\n\n"
+sleep 0.8
+
+exec ./LeaksBypass
