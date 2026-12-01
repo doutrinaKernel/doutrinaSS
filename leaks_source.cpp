@@ -1081,12 +1081,27 @@ static void menu_pair() {
     std::cout << "  " << C::bng("◈  PAREAR DISPOSITIVO") << "\n";
     std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
 
-    // Reinicia servidor ADB
-    std::cout << "  " << C::dim("Reiniciando ADB...") << "\n";
-    exec_cmd("adb kill-server 2>/dev/null", 6);
-    sleep_ms(900);
-    exec_cmd("adb start-server 2>/dev/null", 8);
-    sleep_ms(1200);
+    // Inicia ADB só se não houver dispositivos já conectados
+    {
+        std::string devs_check = exec_cmd("adb devices 2>/dev/null", 5);
+        bool has_connected = false;
+        std::istringstream dck(devs_check);
+        std::string dline;
+        while (std::getline(dck, dline)) {
+            if (dline.find('\t') != std::string::npos &&
+                dline.find("device") != std::string::npos &&
+                dline.find("offline") == std::string::npos) {
+                has_connected = true; break;
+            }
+        }
+        if (!has_connected) {
+            std::cout << "  " << C::dim("Iniciando ADB...") << "\n";
+            exec_cmd("adb start-server 2>/dev/null", 8);
+            sleep_ms(1200);
+        } else {
+            std::cout << "  " << C::dim("ADB ativo — mantendo conexoes existentes.") << "\n";
+        }
+    }
 
     // Scan mDNS
     std::cout << "  " << C::dim("Buscando dispositivos via mDNS...") << "\n\n";
