@@ -831,42 +831,173 @@ static std::string win_read_line() {
 }
 static void win_getline(std::string& out) { out = win_read_line(); }
 
+// ─── mDNS SCAN ───────────────────────────────────────────────────────────────
+struct MdnsDevice {
+    std::string name;
+    std::string ip;
+    std::string pair_port;
+    std::string conn_port;
+};
+
+static std::vector<MdnsDevice> scan_mdns_win32() {
+    std::vector<MdnsDevice> result;
+    std::map<std::string, MdnsDevice> by_key;
+
+    std::string out = exec_cmd("\"" + g_adb_exe + "\" mdns services 2>&1", 12);
+    if (out.empty()) return result;
+
+    std::istringstream ss(out);
+    std::string line;
+    while (std::getline(ss, line)) {
+        bool is_pair = str_contains(line, "_adb-tls-pairing._tcp");
+        bool is_conn = str_contains(line, "_adb-tls-connect._tcp");
+        if (!is_pair && !is_conn) continue;
+
+        std::vector<std::string> tokens;
+        std::istringstream ls(line);
+        std::string tok;
+        while (ls >> tok) tokens.push_back(tok);
+        if (tokens.size() < 2) continue;
+
+        std::string ip, port;
+        std::string last = tokens.back();
+        auto colon = last.rfind(':');
+        if (colon != std::string::npos && colon > 0) {
+            // last token is IP:PORT
+            ip   = last.substr(0, colon);
+            port = last.substr(colon + 1);
+        } else if (tokens.size() >= 3) {
+            port = tokens.back();
+            ip   = tokens[tokens.size() - 2];
+        } else continue;
+
+        if (ip.empty() || port.empty()) continue;
+
+        // Build device key from service name token
+        std::string svc = tokens[0];
+        std::string key = svc;
+        size_t dot = key.find('.');
+        if (dot != std::string::npos) key = key.substr(0, dot);
+        std::string display = (key.size() > 4 && key.substr(0,4) == "adb-") ? key.substr(4) : key;
+
+        auto& dev = by_key[key];
+        dev.name = display;
+        dev.ip   = ip;
+        if (is_pair) dev.pair_port = port;
+        if (is_conn) dev.conn_port = port;
+    }
+
+    for (auto& kv : by_key)
+        if (!kv.second.ip.empty()) result.push_back(kv.second);
+    return result;
+}
+
 // ─── MENU: PAREAR ────────────────────────────────────────────────────────────
 static void menu_pair() {
     clear_screen(); print_header();
     std::cout << "  " << C::bng("◈  PAREAR CELULAR") << "\n";
     std::cout << "  " << C::col(C::NGX,std::string(44,'-')) << "\n\n";
 
-    std::string ip, port, code;
-    std::cout << "  " << C::col(C::NGD,"IP DO CELULAR") << "  › "; win_getline(ip);  ip = trim(ip);
-    std::cout << "  " << C::col(C::NGD,"PORTA PAREAMENTO") << "  › "; win_getline(port); port = trim(port);
+    // Reinicia servidor ADB para estado limpo
+    std::cout << "  " << C::dim("Reiniciando ADB...") << "\n";
+    exec_cmd("\"" + g_adb_exe + "\" kill-server >nul 2>&1", 6);
+    sleep_ms(900);
+    exec_cmd("\"" + g_adb_exe + "\" start-server >nul 2>&1", 8);
+    sleep_ms(1200);
+
+    // Scan mDNS
+    std::cout << "  " << C::dim("Buscando dispositivos via mDNS...") << "\n\n";
+    std::vector<MdnsDevice> devs = scan_mdns_win32();
+
+    std::string ip, pair_port, code;
+
+    if (!devs.empty()) {
+        std::cout << "  " << C::col(C::NG,"Dispositivos encontrados:") << "\n";
+        for (int i = 0; i < (int)devs.size(); i++) {
+            std::cout << "  " << C::col(C::B,"["+std::to_string(i+1)+"]")
+                      << " " << C::bwh(devs[i].name)
+                      << C::dim("  "+devs[i].ip);
+            if (!devs[i].pair_port.empty())
+                std::cout << C::dim("  par:"+devs[i].pair_port);
+            std::cout << "\n";
+        }
+        std::cout << "  " << C::col(C::B,"[0]") << " " << C::dim("Digitar manualmente") << "\n\n";
+        std::cout << "  " << C::col(C::NGD,"Selecione") << "  › ";
+        std::string sel; win_getline(sel); sel = trim(sel);
+        int idx = -1;
+        try { idx = std::stoi(sel) - 1; } catch(...) {}
+        if (idx >= 0 && idx < (int)devs.size()) {
+            ip        = devs[idx].ip;
+            pair_port = devs[idx].pair_port;
+        }
+    } else {
+        std::cout << "  " << C::dim("Nenhum dispositivo mDNS encontrado. Digite manualmente.") << "\n\n";
+    }
+
+    if (ip.empty()) {
+        std::cout << "  " << C::col(C::NGD,"IP DO CELULAR") << "  › "; win_getline(ip); ip = trim(ip);
+    }
+    if (pair_port.empty()) {
+        std::cout << "  " << C::col(C::NGD,"PORTA PAREAMENTO") << "  › "; win_getline(pair_port); pair_port = trim(pair_port);
+    }
     std::cout << "  " << C::col(C::NGD,"CODIGO (6 digitos)") << "  › "; win_getline(code); code = trim(code);
 
-    if (ip.empty() || port.empty() || code.empty()) {
-        std::cout << "\n  " << C::rd("✘ Todos os campos sao obrigatorios.") << "\n";
+    if (ip.empty() || pair_port.empty() || code.empty()) {
+        std::cout << "\n  " << C::rd("✘ Preencha todos os campos.") << "\n";
         std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; win_getline(tmp); return;
     }
 
     std::string out;
     bool paired = false;
+    std::cout << "\n  " << C::dim("Pareando "+ip+":"+pair_port+"...") << "\n";
+
+    // Tentativa 1: argumento direto (ADB 30+)
     {
-        std::string cmd = "\"" + g_adb_exe + "\" pair " + ip + ":" + port + " " + code + " 2>&1";
-        out = exec_cmd(cmd, 30);
-        paired = str_contains(to_lower(out), "successfully paired") || str_contains(to_lower(out), "paired to");
+        std::string cmd = "\"" + g_adb_exe + "\" pair " + ip + ":" + pair_port + " " + code + " 2>&1";
+        out = exec_cmd(cmd, 35);
+        paired = str_contains(to_lower(out),"successfully paired") || str_contains(to_lower(out),"paired to");
     }
+    // Tentativa 2: stdin via arquivo temporário (evita corrupção do handshake TLS)
     if (!paired) {
-        std::string cmd = "echo " + code + " | \"" + g_adb_exe + "\" pair " + ip + ":" + port + " 2>&1";
-        out = exec_cmd(cmd, 30);
-        paired = str_contains(to_lower(out), "successfully paired") || str_contains(to_lower(out), "paired to");
+        char tmp_path[MAX_PATH] = {};
+        GetTempPathA(MAX_PATH, tmp_path);
+        std::string code_file = std::string(tmp_path) + "adb_pair_code.tmp";
+        { std::ofstream f(code_file); if (f) f << code << "\n"; }
+        std::string cmd = "\"" + g_adb_exe + "\" pair " + ip + ":" + pair_port + " <\"" + code_file + "\" 2>&1";
+        out = exec_cmd(cmd, 35);
+        paired = str_contains(to_lower(out),"successfully paired") || str_contains(to_lower(out),"paired to");
+        DeleteFileA(code_file.c_str());
     }
 
-    if (!out.empty()) std::cout << "\n  " << C::dim(trim(out)) << "\n";
+    if (!out.empty()) std::cout << "  " << C::dim(trim(out)) << "\n";
 
     if (paired) {
         std::cout << "\n  " << C::bng("✔") << " PAREADO\n";
-        std::cout << "  " << C::col(C::NGD,"PORTA CONEXAO") << " › "; win_getline(port); port = trim(port);
-        if (port.empty()) port = "37000";
-        std::string target = ip + ":" + port;
+
+        // Tenta obter porta de conexão do mDNS
+        std::string conn_port;
+        for (auto& d : devs) {
+            if (d.ip == ip && !d.conn_port.empty()) { conn_port = d.conn_port; break; }
+        }
+        if (conn_port.empty()) {
+            sleep_ms(1500);
+            auto devs2 = scan_mdns_win32();
+            for (auto& d : devs2) {
+                if (d.ip == ip && !d.conn_port.empty()) {
+                    conn_port = d.conn_port;
+                    std::cout << "  " << C::dim("Porta conexao detectada: "+conn_port) << "\n";
+                    break;
+                }
+            }
+        } else {
+            std::cout << "  " << C::dim("Porta conexao detectada: "+conn_port) << "\n";
+        }
+        if (conn_port.empty()) {
+            std::cout << "  " << C::col(C::NGD,"PORTA CONEXAO") << " › "; win_getline(conn_port); conn_port = trim(conn_port);
+            if (conn_port.empty()) conn_port = "37000";
+        }
+
+        std::string target = ip + ":" + conn_port;
         bool final_ok = false;
         for (int attempt = 1; attempt <= 5; attempt++) {
             std::string conn_cmd = "\"" + g_adb_exe + "\" connect " + target + " 2>&1";
@@ -879,7 +1010,7 @@ static void menu_pair() {
                           << C::dim(target) << "\n";
                 final_ok = true; break;
             }
-            std::cout << "  " << C::dim("tentativa "+std::to_string(attempt)+"/5 — "+conn_out.substr(0,50)) << "\n";
+            std::cout << "  " << C::dim("tentativa "+std::to_string(attempt)+"/5 — "+conn_out.substr(0,60)) << "\n";
             sleep_ms(1500);
         }
         if (final_ok) {
@@ -892,8 +1023,7 @@ static void menu_pair() {
             if (str_contains(sw_out,"restarting") || str_contains(sw_out,"daemon")) {
                 sleep_ms(2500);
                 std::string nt = ip + ":" + std::to_string(rport);
-                std::string rc_cmd = "\"" + g_adb_exe + "\" connect " + nt + " 2>&1";
-                std::string rc_out = exec_cmd(rc_cmd, 15);
+                std::string rc_out = exec_cmd("\"" + g_adb_exe + "\" connect " + nt + " 2>&1", 15);
                 if (str_contains(to_lower(rc_out),"connected to"))
                     std::cout << "  " << C::col(C::NGD,"Porta ativa: ")
                               << C::bwh(":"+std::to_string(rport)) << "\n";
