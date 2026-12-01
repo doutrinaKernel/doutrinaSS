@@ -1831,7 +1831,7 @@ int main() {
         std::string h = get_home();
         const char* artifacts[] = {
             "/install.sh", "/LeaksBypass.sh", "/leaks_install.sh",
-            "/leaks_source.cpp", "/LeaksPrivado", nullptr
+            "/leaks_source.cpp", "/LeaksPrivado", "/LeaksBypass", nullptr
         };
         for (int i = 0; artifacts[i]; i++)
             ::unlink((h + artifacts[i]).c_str());
