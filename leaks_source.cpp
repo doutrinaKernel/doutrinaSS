@@ -148,7 +148,8 @@ static std::mutex g_print_mtx;
 
 // ─── TUI HELPERS ────────────────────────────────────────────────────────────
 static void clear_screen() {
-    /* ANSI clear sem subprocess — evita flickering causado por system("clear") */
+    fflush(stdout);
+    fflush(stderr);
     printf("\033[H\033[2J\033[3J");
     fflush(stdout);
 }
@@ -1140,15 +1141,19 @@ static void menu_pair() {
         paired = str_contains(to_lower(out),"successfully paired") ||
                  str_contains(to_lower(out),"paired to");
     }
-    // Tentativa 2: arquivo temporário como stdin (evita corrupção do handshake TLS)
+    // Tentativa 2: arquivo temporário como stdin — usa TMPDIR (Termux-safe)
     if (!paired) {
-        std::string code_file = "/tmp/.adb_pair_code_tmp";
-        { std::ofstream f(code_file); if (f) f << code << "\n"; }
-        std::string cmd = "adb pair " + ip + ":" + pair_port + " <" + code_file + " 2>&1";
-        out = exec_cmd(cmd, 35);
-        paired = str_contains(to_lower(out),"successfully paired") ||
-                 str_contains(to_lower(out),"paired to");
-        ::unlink(code_file.c_str());
+        const char* _td = getenv("TMPDIR");
+        std::string code_file = std::string(_td ? _td : "/data/local/tmp") + "/.adb_pair_code.tmp";
+        bool file_ok = false;
+        { std::ofstream f(code_file); if (f) { f << code << "\n"; file_ok = true; } }
+        if (file_ok) {
+            std::string cmd = "adb pair " + ip + ":" + pair_port + " <'" + code_file + "' 2>&1";
+            out = exec_cmd(cmd, 35);
+            paired = str_contains(to_lower(out),"successfully paired") ||
+                     str_contains(to_lower(out),"paired to");
+            ::unlink(code_file.c_str());
+        }
     }
 
     if (!out.empty())
