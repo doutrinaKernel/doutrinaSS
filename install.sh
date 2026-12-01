@@ -82,7 +82,8 @@ _bar() {
     printf "\r  ${NG}▰▰▰▰▰▰▰▰▰▰${R}  ${DIM}compilando...${R}\n\n"
 }
 
-clang++ -O2 -std=c++17 -o LeaksBypass "$SRC" -lpthread 2>/tmp/_lb_err &
+ERRFILE="${TMPDIR:-$HOME}/.lb_err_$$"
+clang++ -O2 -std=c++17 -o LeaksBypass "$SRC" -lpthread 2>"$ERRFILE" &
 CPID=$!
 _bar $CPID
 wait $CPID
@@ -90,11 +91,12 @@ STATUS=$?
 
 if [ $STATUS -ne 0 ]; then
     printf "  ${RD}✘ Erro de compilacao:${R}\n"
-    cat /tmp/_lb_err
+    [ -f "$ERRFILE" ] && cat "$ERRFILE"
+    rm -f "$ERRFILE" "$SRC"
     exit 1
 fi
 
-rm -f /tmp/_lb_err "$SRC"
+rm -f "$ERRFILE" "$SRC"
 
 printf "  ${B}${NG}✔  Compilado com sucesso${R}\n"
 printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n\n"
