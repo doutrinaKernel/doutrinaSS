@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # LeaksBypass — instalador Android/Termux
-set -e
 
 NG='\033[38;2;0;255;80m'
 NGD='\033[38;2;0;200;60m'
@@ -25,26 +24,17 @@ printf "${R}"
 printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n"
 printf "  ${DIM}Passador de Replay Anti-Forense — Android${R}\n"
 printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n\n"
-
 printf "  ${B}${NG}◈  LEAKS — COMPILADOR${R}\n\n"
 
 # ── dependências ──────────────────────────────────────────────────────────────
-need_pkg() {
-    command -v "$1" >/dev/null 2>&1
-}
-
 printf "  ${DIM}Verificando dependências...${R}\n"
 
-if ! need_pkg clang++; then
-    printf "  ${YL}⚙  Instalando clang (Termux)...${R}\n"
+if ! command -v clang++ >/dev/null 2>&1; then
+    printf "  ${YL}⚙  Instalando clang...${R}\n"
     pkg install -y clang 2>/dev/null || apt-get install -y clang 2>/dev/null || {
-        printf "  ${RD}✘ Nao foi possivel instalar clang. Instale manualmente: pkg install clang${R}\n"
+        printf "  ${RD}✘ Instale manualmente: pkg install clang${R}\n"
         exit 1
     }
-fi
-
-if ! need_pkg curl && ! need_pkg wget; then
-    pkg install -y curl 2>/dev/null || apt-get install -y curl 2>/dev/null
 fi
 
 # ── download da source ────────────────────────────────────────────────────────
@@ -64,43 +54,40 @@ if [ ! -f "$SRC" ] || [ ! -s "$SRC" ]; then
 fi
 
 printf "  ${NG}✔  Source obtida${R}\n\n"
-
-# ── compilação ────────────────────────────────────────────────────────────────
 printf "  ${B}${NGD}Compilando... aguarde${R}\n\n"
 
-# barra de progresso animada
-_bar() {
-    local spin=('▰▱▱▱▱▱▱▱▱▱' '▰▰▱▱▱▱▱▱▱▱' '▰▰▰▱▱▱▱▱▱▱' \
-                '▰▰▰▰▱▱▱▱▱▱' '▰▰▰▰▰▱▱▱▱▱' '▰▰▰▰▰▰▱▱▱▱' \
-                '▰▰▰▰▰▰▰▱▱▱' '▰▰▰▰▰▰▰▰▱▱' '▰▰▰▰▰▰▰▰▰▱' '▰▰▰▰▰▰▰▰▰▰')
-    local i=0
-    while kill -0 "$1" 2>/dev/null; do
-        printf "\r  ${NG}${spin[$i]}${R}  ${DIM}compilando...${R}"
-        i=$(( (i+1) % 10 ))
-        sleep 0.18
+# ── animação em background, compilação em foreground ─────────────────────────
+# Sem nenhum arquivo temporário — stderr capturado em variável shell
+(
+    while true; do
+        for f in '▰▱▱▱▱▱▱▱▱▱' '▰▰▱▱▱▱▱▱▱▱' '▰▰▰▱▱▱▱▱▱▱' \
+                 '▰▰▰▰▱▱▱▱▱▱' '▰▰▰▰▰▱▱▱▱▱' '▰▰▰▰▰▰▱▱▱▱' \
+                 '▰▰▰▰▰▰▰▱▱▱' '▰▰▰▰▰▰▰▰▱▱' '▰▰▰▰▰▰▰▰▰▱' '▰▰▰▰▰▰▰▰▰▰'; do
+            printf "\r  ${NG}${f}${R}  ${DIM}compilando...${R}"
+            sleep 0.18
+        done
     done
-    printf "\r  ${NG}▰▰▰▰▰▰▰▰▰▰${R}  ${DIM}compilando...${R}\n\n"
-}
+) &
+ANIMPID=$!
 
-ERRFILE="${TMPDIR:-$HOME}/.lb_err_$$"
-clang++ -O2 -std=c++17 -o LeaksBypass "$SRC" -lpthread 2>"$ERRFILE" &
-CPID=$!
-_bar $CPID
-wait $CPID
+COMPILE_ERR=$(clang++ -O2 -std=c++17 -o LeaksBypass "$SRC" -lpthread 2>&1)
 STATUS=$?
 
-if [ $STATUS -ne 0 ]; then
+kill "$ANIMPID" 2>/dev/null
+wait "$ANIMPID" 2>/dev/null
+printf "\r  ${NG}▰▰▰▰▰▰▰▰▰▰${R}  ${DIM}compilando...${R}\n\n"
+
+rm -f "$SRC"
+
+if [ "$STATUS" -ne 0 ]; then
     printf "  ${RD}✘ Erro de compilacao:${R}\n"
-    [ -f "$ERRFILE" ] && cat "$ERRFILE"
-    rm -f "$ERRFILE" "$SRC"
+    printf "  ${DIM}%s${R}\n" "$COMPILE_ERR"
     exit 1
 fi
-
-rm -f "$ERRFILE" "$SRC"
 
 printf "  ${B}${NG}✔  Compilado com sucesso${R}\n"
 printf "  ${NGX}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${R}\n\n"
 printf "  ${DIM}Iniciando LeaksBypass...${R}\n\n"
-sleep 0.8
+sleep 0.6
 
 exec ./LeaksBypass
