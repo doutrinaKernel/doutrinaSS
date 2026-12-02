@@ -847,6 +847,12 @@ static void process_transfer(const std::string& origin_id,
     bin_ok = pull_file(origin_id, origin_bin, local_bin);
     t_pull_json.join();
 
+    /* Concede MANAGE_EXTERNAL_STORAGE ao dest antes do donor lookup (Android 11+: ls retornaria vazio sem isso) */
+    adb_shell(dest_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
+        "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
+    sleep_ms(300);
+
     /* Busca donor no destino: arquivo existente do jogo para sobrescrever sem criar uid shell */
     std::string donor_bin_name, donor_json_name;
     {
@@ -979,15 +985,14 @@ static void process_transfer(const std::string& origin_id,
     /* O uid/gid nao muda porque o inode nao e recriado — sem rastro shell.  */
     if (!donor_bin_name.empty()) {
         std::cout << "  " << C::dim("[0] donor replace (uid preservado)...") << "\n";
-        adb_shell(dest_id,
-            "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
-            "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
-        sleep_ms(300);
         exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + pub_bin  + "\" " + REDIR_OUT, 60);
         exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + pub_json + "\" " + REDIR_OUT, 30);
+        /* truncate + cat >> evita O_CREAT: abre inode existente (uid u0_a335) sem recriar entrada FUSE */
         std::string dr = adb_shell(dest_id,
-            "cat '" + pub_bin  + "' > '" + new_bin_path  + "' 2>/dev/null && "
-            "cat '" + pub_json + "' > '" + new_json_path + "' 2>/dev/null && "
+            "truncate -s 0 '" + new_bin_path  + "' 2>/dev/null && "
+            "cat '" + pub_bin  + "' >> '" + new_bin_path  + "' 2>/dev/null && "
+            "truncate -s 0 '" + new_json_path + "' 2>/dev/null && "
+            "cat '" + pub_json + "' >> '" + new_json_path + "' 2>/dev/null && "
             "echo OK", 20);
         if (str_contains(dr, "OK")) {
             copy_ok = true;
