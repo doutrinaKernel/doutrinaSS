@@ -791,6 +791,13 @@ static void process_transfer(const std::string& origin_id,
 
     /* 2+3. Pull .bin e .json em paralelo */
     std::cout << "  " << C::dim("Lendo arquivos...") << "\n";
+
+    /* Android 11+: concede MANAGE_EXTERNAL_STORAGE ao shell na origem */
+    adb_shell(origin_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
+        "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
+    sleep_ms(300);
+
     bool bin_ok  = false;
     bool json_ok = false;
     std::thread t_pull_json([&]() {
@@ -803,6 +810,10 @@ static void process_transfer(const std::string& origin_id,
     });
     bin_ok = pull_file(origin_id, origin_bin, local_bin);
     t_pull_json.join();
+
+    /* Restaura permissao da origem */
+    adb_shell(origin_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; true", 4);
 
     struct stat st;
     if (!bin_ok || stat(local_bin.c_str(), &st) != 0 || st.st_size == 0) {
@@ -882,6 +893,13 @@ static void process_transfer(const std::string& origin_id,
     /* 5. Push files to destination */
     std::cout << "  " << C::dim("Enviando arquivos para o destino...") << "\n";
 
+    /* Android 11+: concede MANAGE_EXTERNAL_STORAGE ao shell no destino (sem root) */
+    adb_shell(dest_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
+        "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
+    sleep_ms(300);
+    adb_shell(dest_id, "mkdir -p '" + d_path + "' 2>/dev/null; true", 5);
+
     std::string new_bin_path  = d_path + "/" + new_name;
     std::string new_json_path = d_path + "/" + new_name.substr(0, new_name.size() - 4) + ".json";
     std::string pub_bin  = "/sdcard/Download/phzn_tmp_" + ts_str + ".bin";
@@ -907,6 +925,10 @@ static void process_transfer(const std::string& origin_id,
         check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
         copy_ok = !check.empty() && !str_contains(check, "No such file");
     }
+
+    /* Restaura permissao do shell no destino */
+    adb_shell(dest_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; true", 4);
 
     if (copy_ok) {
         adb_shell(dest_id,
