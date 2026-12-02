@@ -1034,13 +1034,18 @@ static void process_transfer(const std::string& origin_id,
         if (copy_ok) std::cout << "  " << C::dim("  mover script funcionou!") << "\n";
     }
 
-    /* Limpa arquivos temporarios do Download */
+    /* Limpa arquivos temporarios do Download e script do metodo 5 */
+    std::string script_remote_cleanup = "/sdcard/Download/phzn_mv_" + ts_str + ".sh";
     adb_shell(dest_id,
-        "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null; true", 5);
+        "rm -f '" + pub_bin + "' '" + pub_json + "' "
+        "'" + script_remote_cleanup + "' 2>/dev/null; true", 6);
 
-    /* Restaura permissao do shell no destino */
+    /* Restaura appops e revoga pm grants (metodo 2) */
     adb_shell(dest_id,
-        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; true", 4);
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; "
+        "pm revoke " + pkg_dest + " android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null; "
+        "pm revoke " + pkg_dest + " android.permission.READ_EXTERNAL_STORAGE 2>/dev/null; "
+        "true", 6);
 
     if (copy_ok) {
         adb_shell(dest_id,
