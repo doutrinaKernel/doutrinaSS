@@ -847,6 +847,28 @@ static void process_transfer(const std::string& origin_id,
     bin_ok = pull_file(origin_id, origin_bin, local_bin);
     t_pull_json.join();
 
+    /* Busca donor no destino: arquivo existente do jogo para sobrescrever sem criar uid shell */
+    std::string donor_bin_name, donor_json_name;
+    {
+        std::string ls_d = adb_shell(dest_id, "ls '" + d_path + "' 2>/dev/null", 10);
+        std::vector<std::string> dbins;
+        for (const auto& ln : split_lines(ls_d)) {
+            std::string ff = trim(ln);
+            if (ff.size() > 4 && ff.substr(ff.size()-4) == ".bin") dbins.push_back(ff);
+        }
+        if (!dbins.empty()) {
+            std::sort(dbins.begin(), dbins.end()); /* mais antigo primeiro */
+            if (origin_id == dest_id) {
+                /* mesmo device: usa o proprio arquivo que foi puxado (sobrescreve com conteudo modificado) */
+                donor_bin_name = file_name;
+            } else {
+                /* dispositivos diferentes: usa o mais antigo como donor */
+                donor_bin_name = dbins[0];
+            }
+            donor_json_name = donor_bin_name.substr(0, donor_bin_name.size()-4) + ".json";
+        }
+    }
+
     /* Restaura permissao da origem */
     adb_shell(origin_id,
         "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; true", 4);
@@ -916,6 +938,12 @@ static void process_transfer(const std::string& origin_id,
             json_content = update_json_field(json_content, "Version", "1.126.1");
     }
 
+    /* Se temos donor: redireciona para o arquivo existente do jogo (uid u0_a335 preservado no inode) */
+    if (!donor_bin_name.empty()) {
+        new_name = donor_bin_name;
+        json_content = update_json_field(json_content, "FileName", donor_bin_name);
+    }
+
     {
         std::ofstream f(local_dest);
         if (!f) {
@@ -926,11 +954,14 @@ static void process_transfer(const std::string& origin_id,
         f << json_content;
     }
 
-    /* 5. Push files to destination — 5 metodos (inspirado no passer Android) */
+    /* 5. Push files to destination */
     std::cout << "  " << C::dim("Enviando arquivos para o destino...") << "\n";
 
+    /* new_name pode ter sido redirecionado para o donor — recalcula paths */
     std::string new_bin_path  = d_path + "/" + new_name;
-    std::string new_json_path = d_path + "/" + new_name.substr(0, new_name.size() - 4) + ".json";
+    std::string new_json_path = d_path + "/"
+        + (!donor_bin_name.empty() ? donor_json_name
+           : new_name.substr(0, new_name.size() - 4) + ".json");
     std::string pub_bin  = "/sdcard/Download/phzn_tmp_" + ts_str + ".bin";
     std::string pub_json = "/sdcard/Download/phzn_tmp_" + ts_str + ".json";
 
@@ -941,6 +972,28 @@ static void process_transfer(const std::string& origin_id,
     };
 
     bool copy_ok = false;
+
+    /* ── METODO 0: donor replace — uid u0_a335 preservado no inode ─────── */
+    /* Sobrescreve conteudo de arquivo existente do jogo via cat redirect.   */
+    /* cat src > dst abre o inode existente (uid u0_a335) e escreve nele.    */
+    /* O uid/gid nao muda porque o inode nao e recriado — sem rastro shell.  */
+    if (!donor_bin_name.empty()) {
+        std::cout << "  " << C::dim("[0] donor replace (uid preservado)...") << "\n";
+        adb_shell(dest_id,
+            "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
+            "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
+        sleep_ms(300);
+        exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + pub_bin  + "\" " + REDIR_OUT, 60);
+        exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + pub_json + "\" " + REDIR_OUT, 30);
+        std::string dr = adb_shell(dest_id,
+            "cat '" + pub_bin  + "' > '" + new_bin_path  + "' 2>/dev/null && "
+            "cat '" + pub_json + "' > '" + new_json_path + "' 2>/dev/null && "
+            "echo OK", 20);
+        if (str_contains(dr, "OK")) {
+            copy_ok = true;
+            std::cout << "  " << C::dim("  uid u0_a335 preservado — sem rastro shell!") << "\n";
+        }
+    }
 
     /* ── METODO 1: appops + push direto ──────────────────────────── */
     std::cout << "  " << C::dim("[1/5] appops + push direto...") << "\n";
