@@ -906,41 +906,117 @@ static void process_transfer(const std::string& origin_id,
         f << json_content;
     }
 
-    /* 5. Push files to destination */
+    /* 5. Push files to destination — 5 metodos (inspirado no passer Android) */
     std::cout << "  " << C::dim("Enviando arquivos para o destino...") << "\n";
-
-    /* Android 11+: concede MANAGE_EXTERNAL_STORAGE ao shell no destino (sem root) */
-    adb_shell(dest_id,
-        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
-        "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
-    sleep_ms(300);
-    adb_shell(dest_id, "mkdir -p '" + d_path + "' 2>/dev/null; true", 5);
 
     std::string new_bin_path  = d_path + "/" + new_name;
     std::string new_json_path = d_path + "/" + new_name.substr(0, new_name.size() - 4) + ".json";
     std::string pub_bin  = "/sdcard/Download/phzn_tmp_" + ts_str + ".bin";
     std::string pub_json = "/sdcard/Download/phzn_tmp_" + ts_str + ".json";
 
-    /* Push .bin e .json em paralelo */
-    std::thread t_push_json([&]() {
-        exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + new_json_path + "\" " + REDIR_OUT, 30);
-    });
-    exec_cmd("adb -s " + dest_id + " push \"" + local_bin + "\" \"" + new_bin_path + "\" " + REDIR_OUT, 60);
-    t_push_json.join();
+    /* Helper: verifica se o .bin chegou no destino */
+    auto bin_ok_check = [&]() -> bool {
+        std::string r = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
+        return !r.empty() && !str_contains(r, "No such file");
+    };
 
-    std::string check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
-    bool copy_ok = !check.empty() && !str_contains(check, "No such file");
+    bool copy_ok = false;
 
+    /* ── METODO 1: appops + push direto ──────────────────────────── */
+    std::cout << "  " << C::dim("[1/5] appops + push direto...") << "\n";
+    adb_shell(dest_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
+        "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
+        "mkdir -p '" + d_path + "' 2>/dev/null; true", 6);
+    sleep_ms(400);
+    {
+        std::thread tj([&](){ exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + new_json_path + "\" " + REDIR_OUT, 30); });
+        exec_cmd("adb -s " + dest_id + " push \"" + local_bin + "\" \"" + new_bin_path + "\" " + REDIR_OUT, 60);
+        tj.join();
+    }
+    copy_ok = bin_ok_check();
+    if (copy_ok) std::cout << "  " << C::dim("  appops funcionou!") << "\n";
+
+    /* ── METODO 2: pm grant WRITE_EXTERNAL_STORAGE + push direto ─── */
     if (!copy_ok) {
+        std::cout << "  " << C::dim("[2/5] pm grant + push direto...") << "\n";
+        adb_shell(dest_id,
+            "pm grant " + pkg_dest + " android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null; "
+            "pm grant " + pkg_dest + " android.permission.READ_EXTERNAL_STORAGE 2>/dev/null; "
+            "mkdir -p '" + d_path + "' 2>/dev/null; true", 8);
+        sleep_ms(400);
+        {
+            std::thread tj([&](){ exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + new_json_path + "\" " + REDIR_OUT, 30); });
+            exec_cmd("adb -s " + dest_id + " push \"" + local_bin + "\" \"" + new_bin_path + "\" " + REDIR_OUT, 60);
+            tj.join();
+        }
+        copy_ok = bin_ok_check();
+        if (copy_ok) std::cout << "  " << C::dim("  pm grant funcionou!") << "\n";
+    }
+
+    /* ── METODO 3: push para Download + cp ───────────────────────── */
+    if (!copy_ok) {
+        std::cout << "  " << C::dim("[3/5] Download + cp...") << "\n";
         exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + pub_bin  + "\" " + REDIR_OUT, 60);
         exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + pub_json + "\" " + REDIR_OUT, 30);
         adb_shell(dest_id,
+            "mkdir -p '" + d_path + "' 2>/dev/null; "
             "cp '" + pub_bin  + "' '" + new_bin_path  + "' 2>/dev/null; "
-            "cp '" + pub_json + "' '" + new_json_path + "' 2>/dev/null; "
-            "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null; true", 20);
-        check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
-        copy_ok = !check.empty() && !str_contains(check, "No such file");
+            "cp '" + pub_json + "' '" + new_json_path + "' 2>/dev/null; true", 20);
+        copy_ok = bin_ok_check();
+        if (copy_ok) std::cout << "  " << C::dim("  cp funcionou!") << "\n";
     }
+
+    /* ── METODO 4: Download + dd (funciona quando cp falha) ─────── */
+    if (!copy_ok) {
+        std::cout << "  " << C::dim("[4/5] Download + dd...") << "\n";
+        /* pub_bin/pub_json ja estao no Download (metodo 3 fez o push) */
+        adb_shell(dest_id,
+            "mkdir -p '" + d_path + "' 2>/dev/null; "
+            "dd if='" + pub_bin  + "' of='" + new_bin_path  + "' bs=4096 2>/dev/null; "
+            "dd if='" + pub_json + "' of='" + new_json_path + "' bs=4096 2>/dev/null; true", 30);
+        copy_ok = bin_ok_check();
+        if (!copy_ok) {
+            /* cat redirect como alternativa ao dd */
+            adb_shell(dest_id,
+                "cat '" + pub_bin  + "' > '" + new_bin_path  + "' 2>/dev/null; "
+                "cat '" + pub_json + "' > '" + new_json_path + "' 2>/dev/null; true", 30);
+            copy_ok = bin_ok_check();
+        }
+        if (copy_ok) std::cout << "  " << C::dim("  dd/cat funcionou!") << "\n";
+    }
+
+    /* ── METODO 5: shell script mover (mais compativel) ─────────── */
+    if (!copy_ok) {
+        std::cout << "  " << C::dim("[5/5] mover script...") << "\n";
+        std::string script_remote = "/sdcard/Download/phzn_mv_" + ts_str + ".sh";
+        /* Cria script de mover localmente */
+        std::string script_local = local_bin + ".mv.sh";
+        {
+            std::ofstream sf(script_local);
+            if (sf) {
+                sf << "#!/system/bin/sh\n"
+                   << "mkdir -p '" << d_path << "' 2>/dev/null\n"
+                   << "cp '" << pub_bin  << "' '" << new_bin_path  << "' 2>/dev/null\n"
+                   << "dd if='" << pub_bin  << "' of='" << new_bin_path  << "' bs=4096 2>/dev/null\n"
+                   << "cat '" << pub_bin  << "' > '" << new_bin_path  << "' 2>/dev/null\n"
+                   << "cp '" << pub_json << "' '" << new_json_path << "' 2>/dev/null\n"
+                   << "dd if='" << pub_json << "' of='" << new_json_path << "' bs=4096 2>/dev/null\n"
+                   << "cat '" << pub_json << "' > '" << new_json_path << "' 2>/dev/null\n"
+                   << "chmod 660 '" << new_bin_path << "' '" << new_json_path << "' 2>/dev/null\n"
+                   << "rm -f '" << script_remote << "' 2>/dev/null\n";
+            }
+        }
+        exec_cmd("adb -s " + dest_id + " push \"" + script_local + "\" \"" + script_remote + "\" " + REDIR_OUT, 15);
+        UNLINK(script_local.c_str());
+        adb_shell(dest_id, "chmod +x '" + script_remote + "' 2>/dev/null; sh '" + script_remote + "' 2>/dev/null; true", 25);
+        copy_ok = bin_ok_check();
+        if (copy_ok) std::cout << "  " << C::dim("  mover script funcionou!") << "\n";
+    }
+
+    /* Limpa arquivos temporarios do Download */
+    adb_shell(dest_id,
+        "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null; true", 5);
 
     /* Restaura permissao do shell no destino */
     adb_shell(dest_id,
@@ -948,18 +1024,19 @@ static void process_transfer(const std::string& origin_id,
 
     if (copy_ok) {
         adb_shell(dest_id,
-            "chmod 644 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
+            "chmod 660 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
             "touch '" + new_bin_path + "' '" + new_json_path + "' '" + d_path + "' 2>/dev/null; true", 8);
         std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO COM SUCESSO") << "\n";
     } else {
-        std::cout << "  " << C::yl("⚠") << " " << C::col(C::B, C::col(C::YL, "BLOQUEIO DO ANDROID DETECTADO")) << "\n";
-        std::cout << "  " << C::col(C::WH, "Os arquivos estao na pasta Download.") << "\n";
-        std::cout << "  " << C::col(C::WH, "Use o ZArchiver para mover para:") << "\n";
-        std::cout << "  " << C::dim(d_path) << "\n\n";
+        std::cout << "  " << C::yl("⚠") << " " << C::col(C::B, C::col(C::YL, "BLOQUEIO DO ANDROID — MANUAL NECESSARIO")) << "\n";
+        std::cout << "  " << C::col(C::WH, "Os arquivos estao na pasta Download do celular:") << "\n";
         std::string dl_bin  = "/sdcard/Download/" + new_name;
         std::string dl_json = "/sdcard/Download/" + new_name.substr(0, new_name.size() - 4) + ".json";
         exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + dl_bin  + "\" " + REDIR_OUT, 60);
         exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + dl_json + "\" " + REDIR_OUT, 30);
+        std::cout << "  " << C::col(C::YL, "  " + dl_bin) << "\n";
+        std::cout << "  " << C::col(C::YL, "  " + dl_json) << "\n";
+        std::cout << "  " << C::dim("  Mova para: " + d_path) << "\n\n";
     }
 
     /* Restaura Android ID do source (se bypass ativo) */
