@@ -227,8 +227,11 @@ static std::string get_pc_ip() {
     return "?.?.?.?";
 }
 
+/* Ultimo celular conectado via wireless — usado para auto-reconexao */
+static std::string g_last_phone_target;
+
 // ─── ADB DEVICE MANAGEMENT ───────────────────────────────────────────────────
-static std::vector<std::string> get_adb_devices() {
+static std::vector<std::string> scan_adb_once() {
     std::string out = exec_cmd("adb devices " + std::string(REDIR_ERR), 10);
     std::vector<std::string> devs;
     for (const auto& line : split_lines(out)) {
@@ -237,6 +240,19 @@ static std::vector<std::string> get_adb_devices() {
         std::string id, state;
         parts_ss >> id >> state;
         if (state == "device" && !id.empty()) devs.push_back(id);
+    }
+    return devs;
+}
+
+static std::vector<std::string> get_adb_devices() {
+    auto devs = scan_adb_once();
+    /* Auto-reconexao: se nenhum celular listado mas temos alvo salvo, tenta reconectar */
+    bool has_phone = false;
+    for (const auto& d : devs)
+        if (!str_contains(d,"emulator") && !str_contains(d,"127.0.0.1")) { has_phone = true; break; }
+    if (!has_phone && !g_last_phone_target.empty()) {
+        exec_cmd("adb connect " + g_last_phone_target + " " + REDIR_OUT, 8);
+        devs = scan_adb_once();
     }
     return devs;
 }
@@ -1247,6 +1263,8 @@ static void menu_pair() {
         }
 
         if (final_ok) {
+            /* Salva para auto-reconexao futura */
+            g_last_phone_target = target;
             /* Conexao TLS via depuracao sem fio — porta ja e aleatoria pelo Android.
                NAO chamar adb tcpip aqui: reinicia o daemon em modo TCP simples,
                perde a autorizacao TLS e desconecta o dispositivo. */
