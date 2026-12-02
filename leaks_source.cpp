@@ -748,18 +748,25 @@ static void process_transfer(const std::string& origin_id,
         ::unlink(local_dest.c_str());
     };
 
-    /* 1. Para o jogo na origem */
-    std::cout << "  " << C::dim("Fechando o jogo na origem...") << "\n";
-    adb_shell(origin_id, "am force-stop " + ff_package(origin_ver), 15);
-    adb_shell(origin_id, "sync", 5);
-    sleep_ms(2000);
-
     std::string origin_bin  = o_path + "/" + file_name;
     std::string json_name   = file_name.substr(0, file_name.size() - 4) + ".json";
     std::string origin_json = o_path + "/" + json_name;
 
+    /* 1. Kill origin e dest em paralelo (kill -9 e instantaneo vs am force-stop bloqueante) */
+    std::cout << "  " << C::dim("Fechando o jogo...") << "\n";
+    std::string pkg_orig = ff_package(origin_ver);
+    std::thread t_kill_dest([&]() {
+        adb_shell(dest_id,
+            "kill -9 $(pidof " + pkg_dest + " 2>/dev/null) 2>/dev/null; "
+            "mkdir -p '" + d_path + "' 2>/dev/null; true", 6);
+    });
+    adb_shell(origin_id,
+        "kill -9 $(pidof " + pkg_orig + " 2>/dev/null) 2>/dev/null; true", 5);
+    t_kill_dest.join();
+    sleep_ms(300);
+
     /* 2. Pull .bin */
-    std::cout << "  " << C::dim("Lendo arquivo .bin...") << "\n";
+    std::cout << "  " << C::dim("Lendo arquivos...") << "\n";
     if (!pull_file(origin_id, origin_bin, local_bin)) {
         std::cout << "  " << C::rd("✗") << " ERRO: Nao foi possivel ler o .bin.\n";
         if (bypass_on) bypass_login_restore(origin_id);
@@ -773,11 +780,9 @@ static void process_transfer(const std::string& origin_id,
     }
 
     /* 3. Pull .json */
-    std::cout << "  " << C::dim("Lendo arquivo .json...") << "\n";
     bool json_ok = pull_file(origin_id, origin_json, local_json);
     if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
-        std::cout << "  " << C::yl("⚠ JSON vazio. Tentando novamente...") << "\n";
-        sleep_ms(2000);
+        sleep_ms(500);
         json_ok = pull_file(origin_id, origin_json, local_json);
         if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
             std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido ou partida nao finalizada.\n";
@@ -848,42 +853,41 @@ static void process_transfer(const std::string& origin_id,
         f << json_content;
     }
 
-    /* 5. Para o jogo no destino e envia arquivos */
+    /* 5. Envia arquivos (dest ja foi parado no passo 1) */
     std::cout << "  " << C::dim("Enviando arquivos para o destino...") << "\n";
-    adb_shell(dest_id, "am force-stop " + pkg_dest, 15);
-    sleep_ms(1500);
 
     std::string new_bin_path  = d_path + "/" + new_name;
     std::string new_json_path = d_path + "/" + new_name.substr(0, new_name.size() - 4) + ".json";
     std::string pub_bin  = "/sdcard/Download/phzn_tmp_" + ts + ".bin";
     std::string pub_json = "/sdcard/Download/phzn_tmp_" + ts + ".json";
 
-    /* Garante que a pasta MReplays existe no destino */
-    adb_shell(dest_id, "mkdir -p '" + d_path + "' 2>/dev/null", 10);
+    /* Push .bin e .json em paralelo */
+    std::thread t_push_json([&]() {
+        exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + new_json_path + "' >/dev/null 2>&1", 30);
+    });
+    exec_cmd("adb -s " + dest_id + " push '" + local_bin + "' '" + new_bin_path + "' >/dev/null 2>&1", 60);
+    t_push_json.join();
 
-    /* Metodo primario: push direto para MReplays.
-     * No Android 11+ com FUSE, o daemon MediaProvider atribui o UID do app
-     * (u0_a240) aos arquivos recebidos via adb push no diretorio do app —
-     * ls -la mostrara u0_a240, nao shell. */
-    exec_cmd("adb -s " + dest_id + " push '" + local_bin  + "' '" + new_bin_path  + "' >/dev/null 2>&1", 60);
-    exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + new_json_path + "' >/dev/null 2>&1", 30);
-
-    std::string check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 10);
+    std::string check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
     bool copy_ok = !check.empty() && !str_contains(check, "No such file");
 
     if (!copy_ok) {
-        /* Fallback: push para Download e cp para MReplays */
+        /* Fallback: push para Download + cp em um unico call shell */
         exec_cmd("adb -s " + dest_id + " push '" + local_bin  + "' '" + pub_bin  + "' >/dev/null 2>&1", 60);
         exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + pub_json + "' >/dev/null 2>&1", 30);
-        adb_shell(dest_id, "cp '"  + pub_bin  + "' '" + new_bin_path  + "' 2>/dev/null", 20);
-        adb_shell(dest_id, "cp '" + pub_json + "' '" + new_json_path + "' 2>/dev/null", 10);
-        adb_shell(dest_id, "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null", 10);
-        check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 10);
+        adb_shell(dest_id,
+            "cp '" + pub_bin  + "' '" + new_bin_path  + "' 2>/dev/null; "
+            "cp '" + pub_json + "' '" + new_json_path + "' 2>/dev/null; "
+            "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null; true", 20);
+        check = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
         copy_ok = !check.empty() && !str_contains(check, "No such file");
     }
 
     if (copy_ok) {
-        adb_shell(dest_id, "chmod 644 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null", 10);
+        /* chmod + touch em um unico call (economiza 3 round-trips ADB) */
+        adb_shell(dest_id,
+            "chmod 644 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
+            "touch '" + new_bin_path + "' '" + new_json_path + "' '" + d_path + "' 2>/dev/null; true", 8);
         std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO COM SUCESSO") << "\n";
     } else {
         std::cout << "  " << C::yl("⚠") << " " << C::col(C::B, C::col(C::YL, "BLOQUEIO DO ANDROID DETECTADO")) << "\n";
@@ -896,17 +900,17 @@ static void process_transfer(const std::string& origin_id,
         exec_cmd("adb -s " + dest_id + " push '" + local_dest + "' '" + dl_json + "' >/dev/null 2>&1", 30);
     }
 
-    ultra_timestamp_fix(dest_id, d_path, new_name, new_name);
-
     /* Restaura Android ID do source (se bypass ativo) */
     if (bypass_on) {
         std::cout << "  " << C::dim("Restaurando Android ID do source...") << "\n";
         bypass_login_restore(origin_id);
     }
 
-    sleep_ms(500);
-    adb_shell(dest_id,
-        "monkey -p " + pkg_dest + " -c android.intent.category.LAUNCHER 1 2>/dev/null", 10);
+    /* Reinicia jogo em thread destacada (nao bloqueia o retorno) */
+    std::thread([pkg_dest, dest_id]() {
+        adb_shell(dest_id,
+            "monkey -p " + pkg_dest + " -c android.intent.category.LAUNCHER 1 2>/dev/null", 10);
+    }).detach();
     std::cout << "  " << C::col(C::NGD, "►") << " " << C::col(C::WH, "JOGO REINICIADO AUTOMATICAMENTE") << "\n";
 
     cleanup();
