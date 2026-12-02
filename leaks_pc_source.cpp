@@ -588,6 +588,26 @@ static void tcp_clear_logs(const std::string& dev) {
         adb_shell(dev, std::string("logcat -b ") + (strlen(buf)?buf:"main") + " -G 8M 2>/dev/null", 8);
 }
 
+/* Apaga rastros TCP apos passar replay — baseado em _tcp_wipe_evidence do passer Android */
+static void tcp_wipe_after_pass(const std::string& dev) {
+    adb_shell(dev,
+        "settings delete global adb_port 2>/dev/null; "
+        "settings put global adb_over_network 0 2>/dev/null; "
+        "logcat -b all -c 2>/dev/null; "
+        "logcat -b events -c 2>/dev/null; "
+        "logcat -b system -c 2>/dev/null; "
+        "logcat -b main -c 2>/dev/null; "
+        "logcat -b crash -c 2>/dev/null; "
+        "logcat -b radio -c 2>/dev/null; "
+        "logcat -b kernel -c 2>/dev/null; true", 10);
+}
+
+/* Habilita ADB via TCP em dispositivo USB sem root */
+static bool tcp_enable_on_usb(const std::string& dev, int port) {
+    std::string out = exec_cmd("adb -s " + dev + " tcpip " + std::to_string(port) + " 2>&1", 15);
+    return str_contains(to_lower(out), "restarting");
+}
+
 static void tcp_close_no_trace(const std::string& dev) {
     std::string cur_port = tcp_get_adb_port(dev);
 
@@ -1774,6 +1794,84 @@ static void menu_bypass_login() {
     std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
 }
 
+// ─── MENU: HABILITAR TCP VIA USB ─────────────────────────────────────────────
+static void menu_tcp_enable() {
+    clear_screen(); print_header();
+    std::cout << "  " << C::bng("◈  HABILITAR TCP VIA USB") << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
+    std::cout << "  " << C::dim("Habilita ADB TCP no celular usando conexao USB.") << "\n";
+    std::cout << "  " << C::dim("Nao precisa de root. Apos habilitar, desconecte o USB") << "\n";
+    std::cout << "  " << C::dim("e use [G] para passar o replay sem rastros.") << "\n\n";
+
+    auto devs = get_adb_devices();
+    /* Dispositivos USB = sem ':' no ID (TCP tem IP:porta) */
+    std::vector<std::string> usb_phones;
+    for (const auto& d : devs)
+        if (!is_emulator(d) && d.find(':') == std::string::npos)
+            usb_phones.push_back(d);
+
+    if (usb_phones.empty()) {
+        std::cout << "  " << C::rd("✘ Nenhum celular conectado via USB.") << "\n";
+        std::cout << "  " << C::dim("Conecte o celular por cabo USB com depuracao USB ativa.") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+        return;
+    }
+
+    std::cout << "  " << C::col(C::NGD, "Selecione o dispositivo USB:") << "\n";
+    for (size_t i = 0; i < usb_phones.size(); i++)
+        std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]") << " " << C::bwh(usb_phones[i]) << "\n";
+    std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; read_line(idx_s);
+    int idx = 0;
+    try { idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
+    if (idx < 0 || idx >= (int)usb_phones.size()) return;
+    std::string dev = usb_phones[idx];
+
+    std::cout << "  " << C::col(C::NGD, "PORTA TCP") << " (Enter = 5555) › ";
+    std::string port_s; read_line(port_s); port_s = trim(port_s);
+    int port = 5555;
+    if (!port_s.empty()) { try { port = std::stoi(port_s); } catch (...) {} }
+
+    std::cout << "\n  " << C::dim("Habilitando TCP na porta " + std::to_string(port) + "...") << "\n";
+    bool ok = tcp_enable_on_usb(dev, port);
+    if (!ok) {
+        std::cout << "  " << C::rd("✘ Falha ao habilitar TCP.") << "\n";
+        std::cout << "  " << C::dim("Certifique-se que o celular esta com depuracao USB ativa.") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+        return;
+    }
+
+    std::cout << "  " << C::bng("✔") << " TCP habilitado na porta " << C::col(C::NG, std::to_string(port)) << "\n\n";
+    std::cout << "  " << C::col(C::YL, "PROXIMOS PASSOS:") << "\n";
+    std::cout << "  " << C::col(C::WH, "1. Descubra o IP do celular (Configuracoes > Wi-Fi > IP)") << "\n";
+    std::cout << "  " << C::col(C::WH, "2. Desconecte o cabo USB") << "\n";
+    std::cout << "  " << C::col(C::WH, "3. Digite o IP abaixo para conectar via TCP") << "\n\n";
+
+    std::cout << "  " << C::col(C::NGD, "IP DO CELULAR") << " › ";
+    std::string ip; read_line(ip); ip = trim(ip);
+    if (ip.empty()) {
+        std::cout << "  " << C::dim("IP nao informado — conecte manualmente com: adb connect IP:" + std::to_string(port)) << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+        return;
+    }
+
+    std::string target = ip + ":" + std::to_string(port);
+    sleep_ms(1500);
+    std::cout << "  " << C::dim("Conectando " + target + "...") << "\n";
+    for (int attempt = 1; attempt <= 5; attempt++) {
+        std::string conn_out = exec_cmd("adb connect " + target + " 2>&1", 12);
+        std::string cl = to_lower(conn_out);
+        if (str_contains(cl, "connected to") && !str_contains(cl, "failed") && !str_contains(cl, "unable")) {
+            g_last_phone_target = target;
+            std::cout << "\n  " << C::bng("✔") << " " << C::bng("CONECTADO VIA TCP  ") << C::dim(target) << "\n";
+            std::cout << "  " << C::col(C::NGD, "Use [G] para passar o replay sem rastros.") << "\n";
+            break;
+        }
+        std::cout << "  " << C::dim("tentativa " + std::to_string(attempt) + "/5 — " + trim(conn_out).substr(0, 60)) << "\n";
+        sleep_ms(2000);
+    }
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+}
+
 // ─── MENU: LIMPAR LOGS TCP ────────────────────────────────────────────────────
 static void menu_tcp_clear_logs() {
     clear_screen(); print_header();
@@ -1868,6 +1966,120 @@ static void menu_tcp_close_ports() {
     std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
 }
 
+// ─── MENU: PASSAR REPLAY VIA TCP (sem rastros) ───────────────────────────────
+static void menu_pass_replay_tcp(TransferState& ts) {
+    clear_screen(); print_header();
+    std::cout << "  " << C::bng("◈  PASSAR REPLAY VIA TCP") << "\n";
+    std::cout << "  " << C::col(C::NGX, std::string(40, '-')) << "\n\n";
+    std::cout << "  " << C::col(C::YL, "✦ Modo sem rastros: logs e TCP apagados apos a transferencia.") << "\n\n";
+
+    auto devs = get_adb_devices();
+    if (devs.empty()) {
+        std::cout << "  " << C::yl("⚠ ATENCAO: Nenhum dispositivo conectado.") << "\n";
+        std::cout << "  " << C::dim("Use [E] para habilitar TCP e conectar o celular primeiro.") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+        return;
+    }
+
+    std::vector<std::string> emus, phones_v;
+    for (const auto& d : devs) {
+        if (is_emulator(d)) emus.push_back(d);
+        else phones_v.push_back(d);
+    }
+
+    std::string origin_id, dest_id;
+
+    if (!emus.empty() && !phones_v.empty()) {
+        origin_id = emus[0];
+        if (phones_v.size() == 1) {
+            dest_id = phones_v[0];
+        } else {
+            std::cout << "  " << C::col(C::NGD, "DESTINO — selecione o celular:") << "\n";
+            for (size_t i = 0; i < phones_v.size(); i++)
+                std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]")
+                          << " " << C::bwh(phones_v[i]) << "\n";
+            std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; read_line(idx_s);
+            int di = 0;
+            try { di = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
+            if (di < 0 || di >= (int)phones_v.size()) return;
+            dest_id = phones_v[di];
+        }
+        std::cout << "  " << C::col(C::YL, "[EMU]") << " " << C::bwh(origin_id)
+                  << C::col(C::NGD, "  →  ") << C::col(C::NG, "[CEL]") << " " << C::bwh(dest_id) << "\n\n";
+
+    } else if (devs.size() == 1 && is_emulator(devs[0])) {
+        std::cout << "  " << C::rd("✘ EMULADOR DETECTADO SEM CELULAR.") << "\n";
+        std::cout << "  " << C::col(C::YL, "  Conecte o celular via [E] Habilitar TCP.") << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+        return;
+
+    } else if (devs.size() == 1) {
+        origin_id = devs[0];
+        dest_id   = devs[0];
+        std::cout << "  " << C::col(C::NGD, "CELULAR:") << " " << C::bwh(origin_id) << "\n\n";
+
+    } else {
+        std::cout << "  " << C::col(C::NGD, "ORIGEM (onde estao os arquivos):") << "\n";
+        for (size_t i = 0; i < devs.size(); i++) {
+            std::string kind = is_emulator(devs[i]) ? C::col(C::YL, "[EMU]") : C::col(C::NG, "[CEL]");
+            std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]")
+                      << " " << kind << " " << C::bwh(devs[i]) << "\n";
+        }
+        std::cout << "  " << C::col(C::NG, "›") << " "; std::string idx_s; read_line(idx_s);
+        int src_idx = 0;
+        try { src_idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
+        if (src_idx < 0 || src_idx >= (int)devs.size()) return;
+        origin_id = devs[src_idx];
+
+        std::cout << "\n  " << C::col(C::NGD, "DESTINO (que vai receber):") << "\n";
+        for (size_t i = 0; i < devs.size(); i++) {
+            if (devs[i] == origin_id) continue;
+            std::string kind = is_emulator(devs[i]) ? C::col(C::YL, "[EMU]") : C::col(C::NG, "[CEL]");
+            std::cout << "  " << C::col(C::NGX, "│") << "  " << C::col(C::B, "[" + std::to_string(i+1) + "]")
+                      << " " << kind << " " << C::bwh(devs[i]) << "\n";
+        }
+        std::cout << "  " << C::col(C::NG, "›") << " "; read_line(idx_s);
+        int dst_idx = 0;
+        try { dst_idx = std::stoi(trim(idx_s)) - 1; } catch (...) { return; }
+        if (dst_idx < 0 || dst_idx >= (int)devs.size() || devs[dst_idx] == origin_id) return;
+        dest_id = devs[dst_idx];
+    }
+
+    std::string o_path = replay_base_path(ts.origin_ff);
+    std::cout << "\n  " << C::dim("Procurando replays...") << "\n";
+    std::string ls_out = adb_shell(origin_id, "ls '" + o_path + "' 2>/dev/null", 15);
+    std::vector<std::string> bins;
+    for (const auto& line : split_lines(ls_out)) {
+        std::string f = trim(line);
+        if (f.size() > 4 && f.substr(f.size() - 4) == ".bin") bins.push_back(f);
+    }
+    std::sort(bins.begin(), bins.end(), std::greater<std::string>());
+
+    if (bins.empty()) {
+        std::cout << "  " << C::rd("✘ NENHUM REPLAY EM: ") << C::dim(o_path) << "\n";
+        std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+        return;
+    }
+
+    std::string newest = bins[0];
+    std::cout << "  " << C::col(C::NGD, "REPLAY MAIS RECENTE:") << "\n";
+    std::cout << "  " << C::col(C::GR2, "╭" + std::string(46, '-') + "╮") << "\n";
+    std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bwh(newest.substr(0, 44)) << "  " << C::col(C::GR2, "│") << "\n";
+    std::cout << "  " << C::col(C::GR2, "╰" + std::string(46, '-') + "╯") << "\n\n";
+    std::cout << "  " << C::col(C::NG, "►") << " INICIANDO TRANSFERENCIA...\n\n";
+
+    std::thread t([=, &ts]() {
+        process_transfer(origin_id, dest_id, ts.origin_ff, ts.dest_ff, newest);
+    });
+    t.join();
+
+    std::cout << "\n  " << C::col(C::YL, "◌ APAGANDO RASTROS TCP...") << "\n";
+    tcp_wipe_after_pass(dest_id);
+    std::cout << "  " << C::bng("✔") << " Rastros apagados. Desconecte o celular agora.\n";
+
+    std::cout << "\n  " << C::dim("[ENTER] voltar"); std::string tmp; read_line(tmp);
+}
+
 // ─── MENU PRINCIPAL ───────────────────────────────────────────────────────────
 static void main_menu(TransferState& ts) {
     while (true) {
@@ -1898,6 +2110,11 @@ static void main_menu(TransferState& ts) {
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[3]") << " " << C::bwh("Passar replay") << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[4]") << " " << mon_lbl << "\n";
         std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[5]") << " " << C::bwh("Versao FF:") << " " << C::col(C::NG, ff_ver) << "\n";
+        std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n\n";
+
+        std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("TCP — SEM RASTROS") << C::col(C::GR2, " " + std::string(17, '-') + "╮") << "\n";
+        std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[E]") << " " << C::bwh("Habilitar TCP no celular (USB)") << "\n";
+        std::cout << "  " << C::col(C::GR2, "│") << "  " << C::bng("[G]") << " " << C::bwh("Passar replay via TCP") << " " << C::col(C::YL, "✦ sem rastros") << "\n";
         std::cout << "  " << C::col(C::GR2, "╰" + std::string(38, '-') + "╯") << "\n\n";
 
         std::cout << "  " << C::col(C::GR2, "╭─ ") << C::bngd("BYPASS") << C::col(C::GR2, " " + std::string(29, '-') + "╮") << "\n";
@@ -1972,6 +2189,8 @@ static void main_menu(TransferState& ts) {
         } else if (ch == "b") { menu_bypass_login();
         } else if (ch == "c") { menu_tcp_clear_logs();
         } else if (ch == "d") { menu_tcp_close_ports();
+        } else if (ch == "e") { menu_tcp_enable();
+        } else if (ch == "g") { menu_pass_replay_tcp(ts);
         } else if (ch == "r") {
 #ifdef _WIN32
             system("adb kill-server 2>nul");
