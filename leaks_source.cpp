@@ -763,32 +763,32 @@ static void process_transfer(const std::string& origin_id,
     adb_shell(origin_id,
         "kill -9 $(pidof " + pkg_orig + " 2>/dev/null) 2>/dev/null; true", 5);
     t_kill_dest.join();
-    sleep_ms(300);
 
-    /* 2. Pull .bin */
+    /* 2+3. Pull .bin e .json em paralelo */
     std::cout << "  " << C::dim("Lendo arquivos...") << "\n";
-    if (!pull_file(origin_id, origin_bin, local_bin)) {
+    bool bin_ok  = false;
+    bool json_ok = false;
+    std::thread t_pull_json([&]() {
+        json_ok = pull_file(origin_id, origin_json, local_json);
+        struct stat stj;
+        if (!json_ok || (stat(local_json.c_str(), &stj) == 0 && stj.st_size == 0)) {
+            sleep_ms(400);
+            json_ok = pull_file(origin_id, origin_json, local_json);
+        }
+    });
+    bin_ok = pull_file(origin_id, origin_bin, local_bin);
+    t_pull_json.join();
+
+    struct stat st;
+    if (!bin_ok || stat(local_bin.c_str(), &st) != 0 || st.st_size == 0) {
         std::cout << "  " << C::rd("✗") << " ERRO: Nao foi possivel ler o .bin.\n";
         if (bypass_on) bypass_login_restore(origin_id);
         cleanup(); return;
     }
-    struct stat st;
-    if (stat(local_bin.c_str(), &st) != 0 || st.st_size == 0) {
-        std::cout << "  " << C::rd("✗") << " ERRO: .bin vazio.\n";
+    if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
+        std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido ou partida nao finalizada.\n";
         if (bypass_on) bypass_login_restore(origin_id);
         cleanup(); return;
-    }
-
-    /* 3. Pull .json */
-    bool json_ok = pull_file(origin_id, origin_json, local_json);
-    if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
-        sleep_ms(500);
-        json_ok = pull_file(origin_id, origin_json, local_json);
-        if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
-            std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido ou partida nao finalizada.\n";
-            if (bypass_on) bypass_login_restore(origin_id);
-            cleanup(); return;
-        }
     }
 
     /* 4. Le e corrige JSON */
