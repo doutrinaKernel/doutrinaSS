@@ -853,9 +853,22 @@ static void process_transfer(const std::string& origin_id,
         "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
     sleep_ms(300);
 
+    /* Pre-calcula nome do replay (necessario para donor via mv quando MReplays esta vazio) */
+    char pre_ts_buf[32];
+    {
+        time_t pre_now = time(nullptr);
+        struct tm* pre_lt = localtime(&pre_now);
+        strftime(pre_ts_buf, sizeof(pre_ts_buf), "%Y-%m-%d-%H-%M-%S", pre_lt);
+    }
+    std::string pre_suffix = (file_name.find('_') != std::string::npos)
+        ? file_name.substr(file_name.find('_') + 1)
+        : file_name;
+    std::string pre_new_name = std::string(pre_ts_buf) + "_" + pre_suffix;
+
     /* Busca donor no destino: arquivo existente do jogo para sobrescrever sem criar uid shell */
     std::string donor_bin_name, donor_json_name;
     {
+        /* 1. Busca .bin existente em MReplays */
         std::string ls_d = adb_shell(dest_id, "ls '" + d_path + "' 2>/dev/null", 10);
         std::vector<std::string> dbins;
         for (const auto& ln : split_lines(ls_d)) {
@@ -865,13 +878,50 @@ static void process_transfer(const std::string& origin_id,
         if (!dbins.empty()) {
             std::sort(dbins.begin(), dbins.end()); /* mais antigo primeiro */
             if (origin_id == dest_id) {
-                /* mesmo device: usa o proprio arquivo que foi puxado (sobrescreve com conteudo modificado) */
                 donor_bin_name = file_name;
             } else {
-                /* dispositivos diferentes: usa o mais antigo como donor */
                 donor_bin_name = dbins[0];
             }
             donor_json_name = donor_bin_name.substr(0, donor_bin_name.size()-4) + ".json";
+        } else {
+            /* 2. MReplays vazio: busca qualquer arquivo pequeno do jogo em outro subdir para mv */
+            /* mv = rename() = preserva inode → uid do jogo migra para o caminho alvo sem criar novo shell */
+            std::string game_data = "/sdcard/Android/data/" + pkg_dest + "/files";
+            auto find_donor_file = [&](const std::string& ext, const std::string& szflag) -> std::string {
+                std::string cmd =
+                    "find '" + game_data + "' -maxdepth 4 -type f " + szflag +
+                    " ! -path '*/MReplays/*'" +
+                    (ext.empty() ? "" : " -name '*" + ext + "'") +
+                    " 2>/dev/null | head -1";
+                return trim(adb_shell(dest_id, cmd, 12));
+            };
+            std::string ext_bin  = find_donor_file(".bin",  "-size -50M");
+            if (ext_bin.empty() || str_contains(ext_bin, "No such") || str_contains(ext_bin, "find:"))
+                ext_bin  = find_donor_file("", "-size -2M");
+            std::string ext_json = find_donor_file(".json", "-size -1M");
+            if (ext_json.empty() || str_contains(ext_json, "No such") || str_contains(ext_json, "find:"))
+                ext_json = find_donor_file("", "-size -500k");
+
+            if (!ext_bin.empty() && !str_contains(ext_bin, "No such") && !str_contains(ext_bin, "find:")) {
+                std::string json_stem   = pre_new_name.substr(0, pre_new_name.size() - 4);
+                std::string target_bin  = d_path + "/" + pre_new_name;
+                std::string target_json = d_path + "/" + json_stem + ".json";
+                std::string mv_res = adb_shell(dest_id,
+                    "mkdir -p '" + d_path + "' 2>/dev/null; "
+                    "mv '" + ext_bin + "' '" + target_bin + "' 2>/dev/null && echo MVOK", 10);
+                if (str_contains(mv_res, "MVOK")) {
+                    donor_bin_name  = pre_new_name;
+                    donor_json_name = json_stem + ".json";
+                    /* Move um arquivo para o inode do .json tambem; se nao houver, cria vazio */
+                    if (!ext_json.empty() && !str_contains(ext_json, "No such")
+                        && ext_json != ext_bin) {
+                        adb_shell(dest_id,
+                            "mv '" + ext_json + "' '" + target_json + "' 2>/dev/null; true", 6);
+                    } else {
+                        adb_shell(dest_id, "touch '" + target_json + "' 2>/dev/null; true", 4);
+                    }
+                }
+            }
         }
     }
 
@@ -918,16 +968,9 @@ static void process_transfer(const std::string& origin_id,
         cleanup(); return;
     }
 
-    /* Novo nome com datetime atual */
-    char ts_buf[32];
-    time_t now = time(nullptr);
-    struct tm* lt = localtime(&now);
-    strftime(ts_buf, sizeof(ts_buf), "%Y-%m-%d-%H-%M-%S", lt);
-    std::string suffix = (file_name.find('_') != std::string::npos)
-        ? file_name.substr(file_name.find('_') + 1)
-        : file_name;
-    std::string new_name = std::string(ts_buf) + "_" + suffix;
-    std::string match_dt = std::string(ts_buf);
+    /* Novo nome com datetime atual (reutiliza timestamp pre-calculado antes do donor lookup) */
+    std::string new_name = pre_new_name;
+    std::string match_dt = std::string(pre_ts_buf);
 
     json_content = update_json_field(json_content, "FileName",          new_name);
     json_content = update_json_field(json_content, "MatchDateTime",     match_dt);
