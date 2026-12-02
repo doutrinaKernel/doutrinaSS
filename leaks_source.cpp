@@ -681,10 +681,13 @@ static void print_status_bar(const std::vector<std::string>& devs,
 static std::string update_json_field(const std::string& json,
                                       const std::string& key,
                                       const std::string& value) {
-    std::string k = "\"" + key + "\":\"";
+    std::string k = "\"" + key + "\":";
     size_t p = json.find(k);
     if (p == std::string::npos) return json;
     p += k.size();
+    while (p < json.size() && json[p] == ' ') p++;
+    if (p >= json.size() || json[p] != '"') return json;
+    p++;
     size_t e = json.find('"', p);
     if (e == std::string::npos) return json;
     return json.substr(0, p) + value + json.substr(e);
@@ -819,7 +822,7 @@ static void process_transfer(const std::string& origin_id,
         ? file_name.substr(file_name.find('_') + 1)
         : file_name;
     std::string new_name = std::string(ts_buf) + "_" + suffix;
-    std::string match_dt = new_name.substr(0, new_name.size() - 8);
+    std::string match_dt = std::string(ts_buf);
 
     json_content = update_json_field(json_content, "FileName",          new_name);
     json_content = update_json_field(json_content, "MatchDateTime",     match_dt);
