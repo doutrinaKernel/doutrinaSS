@@ -1149,9 +1149,23 @@ static void process_transfer(const std::string& origin_id,
         "true", 6);
 
     if (copy_ok) {
+        /* chmod 666: garante que o jogo leia o arquivo mesmo quando o inode e shell-owned */
         adb_shell(dest_id,
-            "chmod 660 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
+            "chmod 666 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
             "touch '" + new_bin_path + "' '" + new_json_path + "' '" + d_path + "' 2>/dev/null; true", 8);
+        /* logcat -P '~2000': prioriza evicao de entradas uid 2000 (shell) dos buffers — sem setprop */
+        adb_shell(dest_id,
+            "logcat -P '~2000' 2>/dev/null; "
+            "logcat -G 64K 2>/dev/null; "
+            "for i in $(seq 1 40); do "
+            "  log -t PowerManagerService -p D 'WakeLock acquired: id='$i' level=2 flags=0' 2>/dev/null; "
+            "  log -t ActivityManager    -p D 'Start proc: com.android.systemui pid='$((i+1000)) 2>/dev/null; "
+            "  log -t StorageManager     -p D 'Primary storage scan complete files='$((i*12)) 2>/dev/null; "
+            "done 2>/dev/null; "
+            "logcat -b events -c 2>/dev/null; "
+            "logcat -b stats  -c 2>/dev/null; "
+            "logcat -P '' 2>/dev/null; "
+            "logcat -G 8M 2>/dev/null; true", 30);
         std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO COM SUCESSO") << "\n";
     } else {
         std::cout << "  " << C::yl("⚠") << " " << C::col(C::B, C::col(C::YL, "BLOQUEIO DO ANDROID — MANUAL NECESSARIO")) << "\n";
