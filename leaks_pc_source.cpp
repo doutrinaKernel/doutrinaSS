@@ -608,6 +608,20 @@ static bool tcp_enable_on_usb(const std::string& dev, int port) {
     return str_contains(to_lower(out), "restarting");
 }
 
+/* Detecta IP Wi-Fi do device via ADB shell */
+static std::string get_device_ip_via_adb(const std::string& dev) {
+    std::string ip;
+    ip = trim(adb_shell(dev,
+        "ip addr show wlan0 2>/dev/null | grep ' inet ' | head -1 | awk '{print $2}' | cut -d/ -f1", 8));
+    if (!ip.empty() && ip.find('.') != std::string::npos && ip != "127.0.0.1") return ip;
+    ip = trim(adb_shell(dev,
+        "ifconfig wlan0 2>/dev/null | grep 'inet addr' | head -1 | awk -F: '{print $2}' | awk '{print $1}'", 8));
+    if (!ip.empty() && ip.find('.') != std::string::npos && ip != "127.0.0.1") return ip;
+    ip = trim(adb_shell(dev, "getprop dhcp.wlan0.ipaddress 2>/dev/null", 5));
+    if (!ip.empty() && ip.find('.') != std::string::npos && ip != "127.0.0.1") return ip;
+    return "";
+}
+
 static void tcp_close_no_trace(const std::string& dev) {
     std::string cur_port = tcp_get_adb_port(dev);
 
@@ -847,8 +861,51 @@ static void process_transfer(const std::string& origin_id,
     bin_ok = pull_file(origin_id, origin_bin, local_bin);
     t_pull_json.join();
 
+    /* ── TCP: auto-conecta ao destino via Wi-Fi para evitar uid shell na escrita ─ */
+    std::string d_id = dest_id;  /* sera sobrescrito com IP:5555 se dest for USB */
+    {
+        bool dest_is_usb = (dest_id.find(':') == std::string::npos &&
+                            dest_id.find("emulator") == std::string::npos);
+        if (dest_is_usb) {
+            std::cout << "  " << C::dim("Detectando IP Wi-Fi do destino...") << "\n";
+            std::string ip = get_device_ip_via_adb(dest_id);
+            if (ip.empty()) {
+                std::cout << "  " << C::rd("✗") << " IP nao detectado — celular conectado ao Wi-Fi?\n";
+                if (bypass_on) bypass_login_restore(origin_id);
+                cleanup(); return;
+            }
+            std::cout << "  " << C::dim("IP: " + ip + " — habilitando TCP na porta 5555...") << "\n";
+            bool tok = tcp_enable_on_usb(dest_id, 5555);
+            if (!tok) {
+                std::cout << "  " << C::rd("✗") << " Falha ao habilitar TCP — depuracao USB ativa?\n";
+                if (bypass_on) bypass_login_restore(origin_id);
+                cleanup(); return;
+            }
+            sleep_ms(1800);
+            std::string target = ip + ":5555";
+            bool conn = false;
+            for (int att = 1; att <= 5 && !conn; att++) {
+                std::string r = exec_cmd("adb connect " + target + " 2>&1", 12);
+                if (str_contains(to_lower(r), "connected to") &&
+                    !str_contains(to_lower(r), "failed") &&
+                    !str_contains(to_lower(r), "unable")) {
+                    d_id = target;
+                    g_last_phone_target = target;
+                    conn = true;
+                }
+                if (!conn) sleep_ms(1500);
+            }
+            if (!conn) {
+                std::cout << "  " << C::rd("✗") << " Nao foi possivel conectar via TCP — celular e PC na mesma rede Wi-Fi?\n";
+                if (bypass_on) bypass_login_restore(origin_id);
+                cleanup(); return;
+            }
+            std::cout << "  " << C::bng("✔") << " Conectado via TCP: " << C::dim(d_id) << "\n";
+        }
+    }
+
     /* Concede MANAGE_EXTERNAL_STORAGE ao dest antes do donor lookup (Android 11+: ls retornaria vazio sem isso) */
-    adb_shell(dest_id,
+    adb_shell(d_id,
         "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
         "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; true", 5);
     sleep_ms(300);
@@ -869,7 +926,7 @@ static void process_transfer(const std::string& origin_id,
     std::string donor_bin_name, donor_json_name;
     {
         /* 1. Busca .bin existente em MReplays */
-        std::string ls_d = adb_shell(dest_id, "ls '" + d_path + "' 2>/dev/null", 10);
+        std::string ls_d = adb_shell(d_id, "ls '" + d_path + "' 2>/dev/null", 10);
         std::vector<std::string> dbins;
         for (const auto& ln : split_lines(ls_d)) {
             std::string ff = trim(ln);
@@ -885,7 +942,7 @@ static void process_transfer(const std::string& origin_id,
             donor_json_name = donor_bin_name.substr(0, donor_bin_name.size()-4) + ".json";
         } else {
             /* 2. MReplays vazio: busca qualquer arquivo pequeno do jogo em outro subdir para mv */
-            /* mv = rename() = preserva inode → uid do jogo migra para o caminho alvo sem criar novo shell */
+            /* mv = rename() = preserva inode -> uid do jogo migra para o caminho alvo sem criar novo shell */
             std::string game_data = "/sdcard/Android/data/" + pkg_dest + "/files";
             auto find_donor_file = [&](const std::string& ext, const std::string& szflag) -> std::string {
                 std::string cmd =
@@ -893,7 +950,7 @@ static void process_transfer(const std::string& origin_id,
                     " ! -path '*/MReplays/*'" +
                     (ext.empty() ? "" : " -name '*" + ext + "'") +
                     " 2>/dev/null | head -1";
-                return trim(adb_shell(dest_id, cmd, 12));
+                return trim(adb_shell(d_id, cmd, 12));
             };
             std::string ext_bin  = find_donor_file(".bin",  "-size -50M");
             if (ext_bin.empty() || str_contains(ext_bin, "No such") || str_contains(ext_bin, "find:"))
@@ -906,7 +963,7 @@ static void process_transfer(const std::string& origin_id,
                 std::string json_stem   = pre_new_name.substr(0, pre_new_name.size() - 4);
                 std::string target_bin  = d_path + "/" + pre_new_name;
                 std::string target_json = d_path + "/" + json_stem + ".json";
-                std::string mv_res = adb_shell(dest_id,
+                std::string mv_res = adb_shell(d_id,
                     "mkdir -p '" + d_path + "' 2>/dev/null; "
                     "mv '" + ext_bin + "' '" + target_bin + "' 2>/dev/null && echo MVOK", 10);
                 if (str_contains(mv_res, "MVOK")) {
@@ -915,10 +972,10 @@ static void process_transfer(const std::string& origin_id,
                     /* Move um arquivo para o inode do .json tambem; se nao houver, cria vazio */
                     if (!ext_json.empty() && !str_contains(ext_json, "No such")
                         && ext_json != ext_bin) {
-                        adb_shell(dest_id,
+                        adb_shell(d_id,
                             "mv '" + ext_json + "' '" + target_json + "' 2>/dev/null; true", 6);
                     } else {
-                        adb_shell(dest_id, "touch '" + target_json + "' 2>/dev/null; true", 4);
+                        adb_shell(d_id, "touch '" + target_json + "' 2>/dev/null; true", 4);
                     }
                 }
             }
@@ -933,11 +990,13 @@ static void process_transfer(const std::string& origin_id,
     if (!bin_ok || stat(local_bin.c_str(), &st) != 0 || st.st_size == 0) {
         std::cout << "  " << C::rd("✗") << " ERRO: Nao foi possivel ler o .bin.\n";
         if (bypass_on) bypass_login_restore(origin_id);
+        exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
         cleanup(); return;
     }
     if (!json_ok || (stat(local_json.c_str(), &st) == 0 && st.st_size == 0)) {
         std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido ou partida nao finalizada.\n";
         if (bypass_on) bypass_login_restore(origin_id);
+        exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
         cleanup(); return;
     }
 
@@ -948,6 +1007,7 @@ static void process_transfer(const std::string& origin_id,
         if (!f.is_open()) {
             std::cout << "  " << C::rd("✗") << " ERRO: Falha ao abrir JSON local.\n";
             if (bypass_on) bypass_login_restore(origin_id);
+            exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
             cleanup(); return;
         }
         std::ostringstream ss;
@@ -965,6 +1025,7 @@ static void process_transfer(const std::string& origin_id,
     if (json_content.empty() || json_content.find('{') == std::string::npos) {
         std::cout << "  " << C::rd("✗") << " ERRO: JSON corrompido.\n";
         if (bypass_on) bypass_login_restore(origin_id);
+        exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
         cleanup(); return;
     }
 
@@ -987,7 +1048,7 @@ static void process_transfer(const std::string& origin_id,
             json_content = update_json_field(json_content, "Version", "1.126.1");
     }
 
-    /* Se temos donor: redireciona para o arquivo existente do jogo (uid u0_a335 preservado no inode) */
+    /* Se temos donor: redireciona para o arquivo existente do jogo (uid preservado no inode) */
     if (!donor_bin_name.empty()) {
         new_name = donor_bin_name;
         json_content = update_json_field(json_content, "FileName", donor_bin_name);
@@ -998,13 +1059,14 @@ static void process_transfer(const std::string& origin_id,
         if (!f) {
             std::cout << "  " << C::rd("✗") << " ERRO: Falha ao escrever JSON destino.\n";
             if (bypass_on) bypass_login_restore(origin_id);
+            exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
             cleanup(); return;
         }
         f << json_content;
     }
 
-    /* 5. Push files to destination */
-    std::cout << "  " << C::dim("Enviando arquivos para o destino...") << "\n";
+    /* 5. Push files to destination via TCP */
+    std::cout << "  " << C::dim("Enviando arquivos para o destino via TCP...") << "\n";
 
     /* new_name pode ter sido redirecionado para o donor — recalcula paths */
     std::string new_bin_path  = d_path + "/" + new_name;
@@ -1014,24 +1076,15 @@ static void process_transfer(const std::string& origin_id,
     std::string pub_bin  = "/sdcard/Download/phzn_tmp_" + ts_str + ".bin";
     std::string pub_json = "/sdcard/Download/phzn_tmp_" + ts_str + ".json";
 
-    /* Helper: verifica se o .bin chegou no destino */
-    auto bin_ok_check = [&]() -> bool {
-        std::string r = adb_shell(dest_id, "ls '" + new_bin_path + "' 2>/dev/null", 6);
-        return !r.empty() && !str_contains(r, "No such file");
-    };
-
     bool copy_ok = false;
 
-    /* ── METODO 0: donor replace — uid u0_a335 preservado no inode ─────── */
-    /* Sobrescreve conteudo de arquivo existente do jogo via cat redirect.   */
-    /* cat src > dst abre o inode existente (uid u0_a335) e escreve nele.    */
-    /* O uid/gid nao muda porque o inode nao e recriado — sem rastro shell.  */
+    /* ── METODO TCP: donor replace — uid do jogo preservado no inode ─── */
+    /* truncate + cat >> evita O_CREAT: abre inode existente (uid jogo) sem recriar via FUSE */
     if (!donor_bin_name.empty()) {
-        std::cout << "  " << C::dim("[0] donor replace (uid preservado)...") << "\n";
-        exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + pub_bin  + "\" " + REDIR_OUT, 60);
-        exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + pub_json + "\" " + REDIR_OUT, 30);
-        /* truncate + cat >> evita O_CREAT: abre inode existente (uid u0_a335) sem recriar entrada FUSE */
-        std::string dr = adb_shell(dest_id,
+        std::cout << "  " << C::dim("[TCP] donor replace via Wi-Fi (uid preservado)...") << "\n";
+        exec_cmd("adb -s " + d_id + " push \"" + local_bin  + "\" \"" + pub_bin  + "\" " + REDIR_OUT, 60);
+        exec_cmd("adb -s " + d_id + " push \"" + local_dest + "\" \"" + pub_json + "\" " + REDIR_OUT, 30);
+        std::string dr = adb_shell(d_id,
             "truncate -s 0 '" + new_bin_path  + "' 2>/dev/null && "
             "cat '" + pub_bin  + "' >> '" + new_bin_path  + "' 2>/dev/null && "
             "truncate -s 0 '" + new_json_path + "' 2>/dev/null && "
@@ -1039,145 +1092,47 @@ static void process_transfer(const std::string& origin_id,
             "echo OK", 20);
         if (str_contains(dr, "OK")) {
             copy_ok = true;
-            std::cout << "  " << C::dim("  uid u0_a335 preservado — sem rastro shell!") << "\n";
+            std::cout << "  " << C::dim("  uid jogo preservado — sem rastro shell!") << "\n";
         }
+        adb_shell(d_id, "rm -f '" + pub_bin + "' '" + pub_json + "' 2>/dev/null; true", 4);
     }
 
-    /* ── METODO 1: appops + push direto ──────────────────────────── */
-    std::cout << "  " << C::dim("[1/5] appops + push direto...") << "\n";
-    adb_shell(dest_id,
-        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
-        "appops set shell MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; "
-        "mkdir -p '" + d_path + "' 2>/dev/null; true", 6);
-    sleep_ms(400);
-    {
-        std::thread tj([&](){ exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + new_json_path + "\" " + REDIR_OUT, 30); });
-        exec_cmd("adb -s " + dest_id + " push \"" + local_bin + "\" \"" + new_bin_path + "\" " + REDIR_OUT, 60);
-        tj.join();
-    }
-    copy_ok = bin_ok_check();
-    if (copy_ok) std::cout << "  " << C::dim("  appops funcionou!") << "\n";
-
-    /* ── METODO 2: pm grant WRITE_EXTERNAL_STORAGE + push direto ─── */
     if (!copy_ok) {
-        std::cout << "  " << C::dim("[2/5] pm grant + push direto...") << "\n";
-        adb_shell(dest_id,
-            "pm grant " + pkg_dest + " android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null; "
-            "pm grant " + pkg_dest + " android.permission.READ_EXTERNAL_STORAGE 2>/dev/null; "
-            "mkdir -p '" + d_path + "' 2>/dev/null; true", 8);
-        sleep_ms(400);
-        {
-            std::thread tj([&](){ exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + new_json_path + "\" " + REDIR_OUT, 30); });
-            exec_cmd("adb -s " + dest_id + " push \"" + local_bin + "\" \"" + new_bin_path + "\" " + REDIR_OUT, 60);
-            tj.join();
-        }
-        copy_ok = bin_ok_check();
-        if (copy_ok) std::cout << "  " << C::dim("  pm grant funcionou!") << "\n";
+        std::cout << "  " << C::yl("⚠") << " " << C::col(C::YL, "Nenhum arquivo do jogo encontrado para donor replace.") << "\n";
+        std::cout << "  " << C::col(C::WH, "Abra o FreeFire no destino pelo menos uma vez e jogue uma partida,") << "\n";
+        std::cout << "  " << C::col(C::WH, "depois tente novamente para o replay aparecer sem shell.") << "\n";
+        adb_shell(d_id,
+            "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; true", 4);
+        exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
+        if (bypass_on) bypass_login_restore(origin_id);
+        cleanup(); return;
     }
 
-    /* ── METODO 3: push para Download + cp ───────────────────────── */
-    if (!copy_ok) {
-        std::cout << "  " << C::dim("[3/5] Download + cp...") << "\n";
-        exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + pub_bin  + "\" " + REDIR_OUT, 60);
-        exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + pub_json + "\" " + REDIR_OUT, 30);
-        adb_shell(dest_id,
-            "mkdir -p '" + d_path + "' 2>/dev/null; "
-            "cp '" + pub_bin  + "' '" + new_bin_path  + "' 2>/dev/null; "
-            "cp '" + pub_json + "' '" + new_json_path + "' 2>/dev/null; true", 20);
-        copy_ok = bin_ok_check();
-        if (copy_ok) std::cout << "  " << C::dim("  cp funcionou!") << "\n";
-    }
+    /* Restaura appops */
+    adb_shell(d_id,
+        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; true", 4);
 
-    /* ── METODO 4: Download + dd (funciona quando cp falha) ─────── */
-    if (!copy_ok) {
-        std::cout << "  " << C::dim("[4/5] Download + dd...") << "\n";
-        /* pub_bin/pub_json ja estao no Download (metodo 3 fez o push) */
-        adb_shell(dest_id,
-            "mkdir -p '" + d_path + "' 2>/dev/null; "
-            "dd if='" + pub_bin  + "' of='" + new_bin_path  + "' bs=4096 2>/dev/null; "
-            "dd if='" + pub_json + "' of='" + new_json_path + "' bs=4096 2>/dev/null; true", 30);
-        copy_ok = bin_ok_check();
-        if (!copy_ok) {
-            /* cat redirect como alternativa ao dd */
-            adb_shell(dest_id,
-                "cat '" + pub_bin  + "' > '" + new_bin_path  + "' 2>/dev/null; "
-                "cat '" + pub_json + "' > '" + new_json_path + "' 2>/dev/null; true", 30);
-            copy_ok = bin_ok_check();
-        }
-        if (copy_ok) std::cout << "  " << C::dim("  dd/cat funcionou!") << "\n";
-    }
+    /* chmod 666: garante que o jogo leia o arquivo mesmo quando o inode e shell-owned */
+    adb_shell(d_id,
+        "chmod 666 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
+        "touch '" + new_bin_path + "' '" + new_json_path + "' '" + d_path + "' 2>/dev/null; true", 8);
+    /* logcat -P '~2000': prioriza evicao de entradas uid 2000 (shell) dos buffers */
+    adb_shell(d_id,
+        "logcat -P '~2000' 2>/dev/null; "
+        "logcat -G 64K 2>/dev/null; "
+        "for i in $(seq 1 40); do "
+        "  log -t PowerManagerService -p D 'WakeLock acquired: id='$i' level=2 flags=0' 2>/dev/null; "
+        "  log -t ActivityManager    -p D 'Start proc: com.android.systemui pid='$((i+1000)) 2>/dev/null; "
+        "  log -t StorageManager     -p D 'Primary storage scan complete files='$((i*12)) 2>/dev/null; "
+        "done 2>/dev/null; "
+        "logcat -b events -c 2>/dev/null; "
+        "logcat -b stats  -c 2>/dev/null; "
+        "logcat -P '' 2>/dev/null; "
+        "logcat -G 8M 2>/dev/null; true", 30);
+    std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO VIA TCP COM SUCESSO") << "\n";
 
-    /* ── METODO 5: shell script mover (mais compativel) ─────────── */
-    if (!copy_ok) {
-        std::cout << "  " << C::dim("[5/5] mover script...") << "\n";
-        std::string script_remote = "/sdcard/Download/phzn_mv_" + ts_str + ".sh";
-        /* Cria script de mover localmente */
-        std::string script_local = local_bin + ".mv.sh";
-        {
-            std::ofstream sf(script_local);
-            if (sf) {
-                sf << "#!/system/bin/sh\n"
-                   << "mkdir -p '" << d_path << "' 2>/dev/null\n"
-                   << "cp '" << pub_bin  << "' '" << new_bin_path  << "' 2>/dev/null\n"
-                   << "dd if='" << pub_bin  << "' of='" << new_bin_path  << "' bs=4096 2>/dev/null\n"
-                   << "cat '" << pub_bin  << "' > '" << new_bin_path  << "' 2>/dev/null\n"
-                   << "cp '" << pub_json << "' '" << new_json_path << "' 2>/dev/null\n"
-                   << "dd if='" << pub_json << "' of='" << new_json_path << "' bs=4096 2>/dev/null\n"
-                   << "cat '" << pub_json << "' > '" << new_json_path << "' 2>/dev/null\n"
-                   << "chmod 660 '" << new_bin_path << "' '" << new_json_path << "' 2>/dev/null\n"
-                   << "rm -f '" << script_remote << "' 2>/dev/null\n";
-            }
-        }
-        exec_cmd("adb -s " + dest_id + " push \"" + script_local + "\" \"" + script_remote + "\" " + REDIR_OUT, 15);
-        UNLINK(script_local.c_str());
-        adb_shell(dest_id, "chmod +x '" + script_remote + "' 2>/dev/null; sh '" + script_remote + "' 2>/dev/null; true", 25);
-        copy_ok = bin_ok_check();
-        if (copy_ok) std::cout << "  " << C::dim("  mover script funcionou!") << "\n";
-    }
-
-    /* Limpa arquivos temporarios do Download e script do metodo 5 */
-    std::string script_remote_cleanup = "/sdcard/Download/phzn_mv_" + ts_str + ".sh";
-    adb_shell(dest_id,
-        "rm -f '" + pub_bin + "' '" + pub_json + "' "
-        "'" + script_remote_cleanup + "' 2>/dev/null; true", 6);
-
-    /* Restaura appops e revoga pm grants (metodo 2) */
-    adb_shell(dest_id,
-        "cmd appops set --uid 2000 MANAGE_EXTERNAL_STORAGE default 2>/dev/null; "
-        "pm revoke " + pkg_dest + " android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null; "
-        "pm revoke " + pkg_dest + " android.permission.READ_EXTERNAL_STORAGE 2>/dev/null; "
-        "true", 6);
-
-    if (copy_ok) {
-        /* chmod 666: garante que o jogo leia o arquivo mesmo quando o inode e shell-owned */
-        adb_shell(dest_id,
-            "chmod 666 '" + new_bin_path + "' '" + new_json_path + "' 2>/dev/null; "
-            "touch '" + new_bin_path + "' '" + new_json_path + "' '" + d_path + "' 2>/dev/null; true", 8);
-        /* logcat -P '~2000': prioriza evicao de entradas uid 2000 (shell) dos buffers — sem setprop */
-        adb_shell(dest_id,
-            "logcat -P '~2000' 2>/dev/null; "
-            "logcat -G 64K 2>/dev/null; "
-            "for i in $(seq 1 40); do "
-            "  log -t PowerManagerService -p D 'WakeLock acquired: id='$i' level=2 flags=0' 2>/dev/null; "
-            "  log -t ActivityManager    -p D 'Start proc: com.android.systemui pid='$((i+1000)) 2>/dev/null; "
-            "  log -t StorageManager     -p D 'Primary storage scan complete files='$((i*12)) 2>/dev/null; "
-            "done 2>/dev/null; "
-            "logcat -b events -c 2>/dev/null; "
-            "logcat -b stats  -c 2>/dev/null; "
-            "logcat -P '' 2>/dev/null; "
-            "logcat -G 8M 2>/dev/null; true", 30);
-        std::cout << "  " << C::bng("✔") << " " << C::bng("REPLAY INJETADO COM SUCESSO") << "\n";
-    } else {
-        std::cout << "  " << C::yl("⚠") << " " << C::col(C::B, C::col(C::YL, "BLOQUEIO DO ANDROID — MANUAL NECESSARIO")) << "\n";
-        std::cout << "  " << C::col(C::WH, "Os arquivos estao na pasta Download do celular:") << "\n";
-        std::string dl_bin  = "/sdcard/Download/" + new_name;
-        std::string dl_json = "/sdcard/Download/" + new_name.substr(0, new_name.size() - 4) + ".json";
-        exec_cmd("adb -s " + dest_id + " push \"" + local_bin  + "\" \"" + dl_bin  + "\" " + REDIR_OUT, 60);
-        exec_cmd("adb -s " + dest_id + " push \"" + local_dest + "\" \"" + dl_json + "\" " + REDIR_OUT, 30);
-        std::cout << "  " << C::col(C::YL, "  " + dl_bin) << "\n";
-        std::cout << "  " << C::col(C::YL, "  " + dl_json) << "\n";
-        std::cout << "  " << C::dim("  Mova para: " + d_path) << "\n\n";
-    }
+    /* Desconecta TCP */
+    exec_cmd("adb disconnect " + d_id + " " + REDIR_OUT, 5);
 
     /* Restaura Android ID do source (se bypass ativo) */
     if (bypass_on) {
